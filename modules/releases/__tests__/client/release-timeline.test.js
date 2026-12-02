@@ -230,6 +230,24 @@ describe('ReleaseTimeline', () => {
     expect(wrapper.emitted('select-release')).toEqual([['a'], ['c']])
   })
 
+  it('identifies releases by id, so shared display names and look-alike ids stay separate', () => {
+    const releases = [
+      { id: 'p-1.0', displayName: 'Same', milestones: { releaseStart: '2026-11-25', ga: '2026-12-10' } },
+      { id: 'p-1.0-a', displayName: 'Same', milestones: { releaseStart: '2026-11-28', ga: '2026-12-12' } },
+      { id: 'p-1.0-b', displayName: 'Same', milestones: { releaseStart: '2026-12-01', ga: '2026-12-14' } }
+    ]
+    const wrapper = mount(ReleaseTimeline, { props: { releases } })
+    const chart = expectReadableLayout(wrapper)
+    const keys = wrapper.vm._cardHitBoxes.map(box => box.nd.key)
+    expect(new Set(keys).size).toBe(6)
+    const rowKeys = Object.keys(wrapper.vm.stableCycleRowMap)
+    expect(rowKeys).toHaveLength(3)
+    for (const box of wrapper.vm._cardHitBoxes.filter(b => b.nd.date > '2026-12-05')) {
+      wrapper.vm.onCanvasClick({ clientX: box.x + box.w / 2, clientY: box.y + box.h / 2, currentTarget: pointerTarget(chart) })
+    }
+    expect(wrapper.emitted('select-release').map(e => e[0]).sort()).toEqual(['p-1.0', 'p-1.0-a', 'p-1.0-b'])
+  })
+
   it('draws estimated milestones dashed with an Est. label and a rule tooltip', async () => {
     const wrapper = mount(ReleaseTimeline, { props: { releases: OSAC } })
     const { ctx, chart } = draw(wrapper)

@@ -875,4 +875,25 @@ describe('ScheduleView milestones, estimates and timeline', () => {
     expect(wrapper.findAll('tbody tr[data-selected]')).toHaveLength(0)
     expect(wrapper.text()).toContain('Est.')
   })
+
+  it('starts a fresh timeline on a project switch but keeps it across a refresh', async () => {
+    apiRequest.mockImplementation(url => Promise.resolve({
+      releases: url.includes('projectId=flightctl') ? FLIGHTCTL : OSAC
+    }))
+    setDefaultProjectId('osac')
+    const wrapper = mount(ScheduleView)
+    await flushPromises()
+    const osacTimeline = timeline(wrapper).vm
+    await wrapper.find('[data-testid="version-filter"] button').trigger('click')
+    expect(timeline(wrapper).props('focusReleaseIds')).not.toEqual([])
+
+    await wrapper.findAll('button').find(b => b.text() === 'Refresh').trigger('click')
+    await flushPromises()
+    expect(timeline(wrapper).vm).toBe(osacTimeline)
+
+    setDefaultProjectId('flightctl')
+    await flushPromises()
+    expect(timeline(wrapper).vm).not.toBe(osacTimeline)
+    expect(timeline(wrapper).props('focusReleaseIds')).toEqual([])
+  })
 })

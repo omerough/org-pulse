@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest'
 import {
   chronologicalMilestones,
   compareReleasesNewestFirst,
+  daysFromNow,
   isReleaseCandidate,
   milestoneProgress,
   releaseJiraUrl,
@@ -192,5 +193,38 @@ describe('milestoneProgress', () => {
     expect(milestoneProgress('2026-12-19', null)).toBe(null)
     expect(milestoneProgress('2026-12-19', '2026-12-19')).toBe(100)
     expect(milestoneProgress(null, '2026-11-29')).toBe(null)
+  })
+})
+
+describe('daysFromNow across daylight-saving changes', () => {
+  const originalTz = process.env.TZ
+  beforeAll(() => { process.env.TZ = 'America/New_York' })
+  afterAll(() => {
+    if (originalTz === undefined) delete process.env.TZ
+    else process.env.TZ = originalTz
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const daysOn = (today, date) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(today)
+    return daysFromNow(date)
+  }
+
+  it('counts calendar days over the fall-back transition (25-hour day)', () => {
+    expect(daysOn(new Date(2026, 9, 30, 12), '2026-11-06')).toBe(7)
+    expect(daysOn(new Date(2026, 9, 30, 23, 30), '2026-11-02')).toBe(3)
+  })
+
+  it('counts calendar days over the spring-forward transition (23-hour day)', () => {
+    expect(daysOn(new Date(2026, 2, 10, 12), '2026-03-06')).toBe(-4)
+    expect(daysOn(new Date(2026, 2, 7, 12), '2026-03-14')).toBe(7)
+  })
+
+  it('returns 0 for today at any time of day and null for invalid dates', () => {
+    expect(daysOn(new Date(2026, 10, 1, 0, 30), '2026-11-01')).toBe(0)
+    expect(daysOn(new Date(2026, 10, 1, 23, 59), '2026-11-01')).toBe(0)
+    expect(daysFromNow('not-a-date')).toBeNull()
+    expect(daysFromNow(null)).toBeNull()
   })
 })

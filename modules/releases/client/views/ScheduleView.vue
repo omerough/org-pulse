@@ -297,6 +297,7 @@ async function fetchRegistry() {
   if (requestProjectId !== releasesProjectId) {
     releases.value = []
     selectedVersions.value = []
+    focusReleaseIds.value = []
     selectedReleaseId.value = null
     releasesProjectId = requestProjectId
   }

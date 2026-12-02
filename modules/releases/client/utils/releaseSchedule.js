@@ -123,11 +123,13 @@ export function todayMidnight() {
   return d
 }
 
+/** Whole calendar days from today; DST days are 23 or 25 hours, so count dates, not milliseconds. */
 export function daysFromNow(dateStr) {
   const d = parseDate(dateStr)
   if (!d) return null
-  d.setHours(0, 0, 0, 0)
-  return Math.ceil((d.getTime() - todayMidnight().getTime()) / 86400000)
+  const today = new Date()
+  const utcDay = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+  return Math.round((utcDay(d) - utcDay(today)) / 86400000)
 }
 
 export function formatShort(dateStr) {
