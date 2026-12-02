@@ -158,8 +158,8 @@ export function milestoneProgress(currentDate, prevDate) {
  * retired name for release start, so it never feeds Plan Freeze.
  */
 export const MILESTONE_DEFINITIONS = Object.freeze([
-  { key: 'releaseStart', label: 'Release Start', sourcedKeys: ['releaseStart', 'planningFreeze'], estimatedKey: null },
   { key: 'planFreeze', label: 'Plan Freeze', sourcedKeys: [], estimatedKey: 'planFreeze' },
+  { key: 'releaseStart', label: 'Release Start', sourcedKeys: ['releaseStart', 'planningFreeze'], estimatedKey: null },
   { key: 'featureFreeze', label: 'Feature Freeze', sourcedKeys: ['featureFreeze'], estimatedKey: 'featureFreeze' },
   { key: 'codeFreeze', label: 'Code Freeze', sourcedKeys: ['codeFreeze'], estimatedKey: 'codeFreeze' },
   { key: 'ga', label: 'Release Date', sourcedKeys: ['ga'], estimatedKey: null }

@@ -4,7 +4,7 @@ import { Scatter } from 'vue-chartjs'
 import { Chart as ChartJS, LinearScale, PointElement, Tooltip } from 'chart.js'
 import { parseDate, daysFromNow, formatShort } from '../utils/releaseSchedule.js'
 import { clampStemToCard, pointInCircle, timelineDimensionGroupKey, timelineDimensionRowKey } from './timeline-geometry.js'
-import { assignReleaseRows, buildTimelineNodes, releaseSides } from './timeline-model.js'
+import { assignReleaseRows, buildTimelineNodes, releaseSides, staggerCards } from './timeline-model.js'
 import { computeFullRange, computeDefaultRange, focusTimestamps as getFocusTimestamps, computeFocusRange } from './timeline-range.js'
 import { computeWheelRange, computePanRange } from './timeline-interactions.js'
 import { hoverDaysLabel, clampBadgePosition, buildDimensionRowMap } from './timeline-rendering.js'
@@ -37,6 +37,12 @@ var subLaneOffset = 80
 var infraSpace = 60
 var lineHeight = 16
 var boxPad = 4
+// Cards always have three lines; staggered lanes are one card plus a gap apart.
+var CARD_H = 3 * lineHeight + boxPad * 2
+var CARD_GAP = 6
+var CARD_LANE_STEP = CARD_H + CARD_GAP
+// A card slid sideways still meets its stem at least this far inside its edge.
+var CARD_STEM_INSET = 10
 var MILESTONE_DOT_RADIUS = 4
 var MILESTONE_DOT_BORDER = 2
 var TODAY_DOT_RADIUS = 8
@@ -89,7 +95,7 @@ function cycleIsAbove(groupId) {
   return sides.value[groupId] !== false
 }
 
-// Rows come from all nodes (not only visible ones) so cards never jump while zooming or panning.
+// Release rows come from all nodes so the axis position and distance lines stay put while zooming.
 var rowLayout = computed(function () {
   return assignReleaseRows(allNodes.value, cycleIsAbove, ROW_PAD_DAYS)
 })
@@ -121,8 +127,7 @@ var layoutMetrics = computed(function () {
 
   var aboveRows = Math.max(rowLayout.value.aboveRows, 1)
   var belowRows = rowLayout.value.belowRows
-  var estMaxBoxH = 3 * lineHeight + boxPad * 2
-  var safeOff = Math.max(subLaneOffset, estMaxBoxH + 4 + 6)
+  var safeOff = Math.max(subLaneOffset, CARD_H + 4 + 6)
   var aboveSpace = laneBaseStem + (aboveRows - 1) * safeOff + 70
   var belowSpace = belowRows > 0
     ? (laneBaseStem + (belowRows - 1) * safeOff + 70)
@@ -691,7 +696,7 @@ var timelinePlugin = {
     ctx.closePath()
     ctx.fill()
 
-    // First pass: compute box dimensions and assign rows by release
+    // First pass: compute box dimensions
     var nodeLayouts = []
     var todayForStack = new Date()
     todayForStack.setHours(0, 0, 0, 0)
@@ -720,24 +725,29 @@ var timelinePlugin = {
         if (lines[li].w > maxW) maxW = lines[li].w
       }
       var boxW = maxW + boxPad * 2
-      var boxH = lines.length * lineHeight + boxPad * 2
-
-      var above = cycleIsAbove(nd.groupId)
-      var subLane = stableCycleRowMap.value[timelineDimensionRowKey(nd.groupId, above)]
-      if (subLane === undefined) subLane = 0
 
       nodeLayouts.push({
         nd: nd, x: x, lines: lines,
-        boxW: boxW, boxH: boxH, subLane: subLane, above: above
+        boxW: boxW, boxH: CARD_H, above: cycleIsAbove(nd.groupId)
       })
     }
 
-    // Use stable offset from layoutMetrics (computed from ALL nodes, not just visible)
-    var stableOff = layoutMetrics.value.safeOff || subLaneOffset
-
-    for (var sli = 0; sli < nodeLayouts.length; sli++) {
-      if (!nodeLayouts[sli]) continue
-      nodeLayouts[sli].stemLen = laneBaseStem + nodeLayouts[sli].subLane * stableOff
+    // Place cards in pixel space on every draw so they stay apart at any zoom,
+    // pan position or width; a lane fits when its card stays inside the chart area.
+    var placed = nodeLayouts.filter(Boolean)
+    function laneCapacity(space) {
+      return Math.floor((space - laneBaseStem - 4 - CARD_H) / CARD_LANE_STEP) + 1
+    }
+    var placements = staggerCards(
+      placed.map(function (l) { return { x: l.x, w: l.boxW, above: l.above } }),
+      { above: laneCapacity(yMid - area.top), below: laneCapacity(area.bottom - yMid) },
+      CARD_GAP,
+      CARD_STEM_INSET
+    )
+    for (var sli = 0; sli < placed.length; sli++) {
+      placed[sli].subLane = placements[sli].lane
+      placed[sli].boxX = placements[sli].left
+      placed[sli].stemLen = laneBaseStem + placements[sli].lane * CARD_LANE_STEP
     }
 
     // Second pass: draw stems BEFORE cards so cards paint on top
@@ -811,7 +821,7 @@ var timelinePlugin = {
       var layout2 = nodeLayouts[j2]
       var nd2 = layout2.nd
       var basePrimary2 = nd2.isPast ? pastColor : futureColor
-      var boxX = layout2.x - layout2.boxW / 2
+      var boxX = layout2.boxX
       var boxY
       if (layout2.above) {
         boxY = yMid - layout2.stemLen - 4 - layout2.boxH
@@ -826,12 +836,12 @@ var timelinePlugin = {
         var clipLay = nodeLayouts[clipIdx]
         if (!clipLay) continue
         if (clipLay.subLane !== layout2.subLane || clipLay.above !== layout2.above) continue
-        var clipBoxL = clipLay.x - clipLay.boxW / 2
-        var clipBoxR = clipLay.x + clipLay.boxW / 2
+        var clipBoxL = clipLay.boxX
+        var clipBoxR = clipLay.boxX + clipLay.boxW
         if (clipBoxL < boxX + layout2.boxW && clipBoxR > boxX) {
           ctx.save()
           ctx.beginPath()
-          if (clipLay.x > layout2.x) {
+          if (clipLay.boxX > boxX) {
             ctx.rect(0, 0, clipBoxL - 1, ctx.canvas.height)
           } else {
             ctx.rect(clipBoxR + 1, 0, ctx.canvas.width, ctx.canvas.height)
@@ -846,7 +856,7 @@ var timelinePlugin = {
       var fadeInnerX = null
       var visibleWidth = layout2.boxW
       if (clipApplied) {
-        if (clipLay.x > layout2.x) {
+        if (clipLay.boxX > boxX) {
           visibleWidth = clipBoxL - 1 - boxX
           fadeOuterX = boxX
           fadeInnerX = clipBoxL - 1

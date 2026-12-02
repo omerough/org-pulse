@@ -26,29 +26,33 @@ function makeCanvasContext() {
   return ctx
 }
 
-function makeTimelineChart(wrapper, ctx) {
+// Mirrors Chart.js geometry for the component's own scales and layout padding.
+function makeTimelineChart(wrapper, ctx, width) {
   const range = wrapper.vm.xRange
-  const left = 80
-  const right = 1120
+  const yScale = wrapper.vm.chartOptions.scales.y
+  const left = 70
+  const right = width - 40
+  const top = 20
+  const bottom = 430
   const span = range.max - range.min || 1
   return {
     ctx,
     canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
     draw: () => {},
-    chartArea: { left, right, top: 10, bottom: 440 },
+    chartArea: { left, right, top, bottom },
     scales: {
       x: {
         getPixelForValue: value => left + ((value - range.min) / span) * (right - left),
         getValueForPixel: pixel => range.min + ((pixel - left) / (right - left)) * span
       },
-      y: { getPixelForValue: value => (value === 0 ? 300 : value * 100) }
+      y: { getPixelForValue: value => bottom - ((value - yScale.min) / (yScale.max - yScale.min)) * (bottom - top) }
     }
   }
 }
 
-function draw(wrapper) {
+function draw(wrapper, width = 1200) {
   const ctx = makeCanvasContext()
-  const chart = makeTimelineChart(wrapper, ctx)
+  const chart = makeTimelineChart(wrapper, ctx, width)
   wrapper.vm.timelinePlugin.beforeDatasetsDraw(chart)
   wrapper.vm.timelinePlugin.afterDraw(chart)
   return { ctx, chart }
@@ -60,6 +64,50 @@ function pointerTarget(chart) {
 
 function cardFor(wrapper, releaseId, date) {
   return wrapper.vm._cardHitBoxes.find(box => box.nd.groupId === releaseId && box.nd.date === date)
+}
+
+function overlappingCards(wrapper) {
+  const boxes = wrapper.vm._cardHitBoxes
+  const pairs = []
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i]
+      const b = boxes[j]
+      if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) {
+        pairs.push([a.nd.key, b.nd.key])
+      }
+    }
+  }
+  return pairs
+}
+
+// Every visible card's stem rises from its own date and meets the card inside its edges.
+function expectCardsOnTheirDates(wrapper, chart) {
+  for (const card of wrapper.vm._cardHitBoxes) {
+    const stem = wrapper.vm._stemHitBoxes.find(s => s.nd === card.nd)
+    const stemX = stem.x + stem.w / 2
+    const [y, m, d] = card.nd.date.split('-').map(Number)
+    expect(stemX).toBeCloseTo(chart.scales.x.getPixelForValue(new Date(y, m - 1, d).getTime()), 6)
+    expect(stemX).toBeGreaterThan(card.x)
+    expect(stemX).toBeLessThan(card.x + card.w)
+    if (stem.above) expect(stem.y).toBeLessThanOrEqual(card.y + card.h)
+    else expect(stem.y + stem.h).toBeGreaterThanOrEqual(card.y)
+  }
+}
+
+function expectReadableLayout(wrapper, width) {
+  const { chart } = draw(wrapper, width)
+  expect(wrapper.vm._cardHitBoxes.length).toBeGreaterThan(0)
+  expect(overlappingCards(wrapper)).toEqual([])
+  expectCardsOnTheirDates(wrapper, chart)
+  return chart
+}
+
+function zoomOutFully(wrapper) {
+  for (let i = 0; i < 30 && wrapper.vm.visibleDays < 180; i++) {
+    wrapper.vm.onWheel({ clientX: 600, deltaY: 1, preventDefault: () => {} })
+  }
+  expect(wrapper.vm.visibleDays).toBe(180)
 }
 
 function osacRelease(name, milestones, estimatedMilestones = {}) {
@@ -77,6 +125,21 @@ const OSAC = [
   }),
   osacRelease('0.5', { releaseStart: '2026-11-01', ga: '2026-11-28' }),
   osacRelease('Backlog', {})
+]
+
+// Back-to-back four-week releases with the OSAC freeze offsets, long enough to zoom out fully.
+function cadenceRelease(name, releaseStart, planFreeze, codeFreeze, ga) {
+  return osacRelease(name, { releaseStart, ga }, {
+    planFreeze: { date: planFreeze, basis: 'releaseStart-1d', anchor: 'releaseStart', offsetDays: -1 },
+    codeFreeze: { date: codeFreeze, basis: 'ga-7d', anchor: 'ga', offsetDays: -7 }
+  })
+}
+
+const OSAC_CADENCE = [
+  cadenceRelease('1.0', '2027-03-21', '2027-03-20', '2027-04-10', '2027-04-17'),
+  cadenceRelease('0.9', '2027-02-21', '2027-02-20', '2027-03-13', '2027-03-20'),
+  cadenceRelease('0.8', '2027-01-24', '2027-01-23', '2027-02-13', '2027-02-20'),
+  ...OSAC
 ]
 
 const FLIGHTCTL = [
@@ -119,6 +182,52 @@ describe('ReleaseTimeline', () => {
     } finally {
       if (!hadDark) document.documentElement.classList.remove('dark')
     }
+  })
+
+  it('keeps cards apart and on their dates across zoom, pan, reset and resize', () => {
+    const wrapper = mount(ReleaseTimeline, { props: { releases: OSAC_CADENCE } })
+    const layout = () => wrapper.vm._cardHitBoxes.map(b => [b.nd.key, b.x, b.y]).sort()
+
+    expectReadableLayout(wrapper)
+    // Plan Freeze is estimated one day before Release Start, so the pair collides at any zoom.
+    expect(cardFor(wrapper, 'osac-0.6', '2026-11-28').y).not.toBe(cardFor(wrapper, 'osac-0.6', '2026-11-29').y)
+    const defaultLayout = layout()
+
+    zoomOutFully(wrapper)
+    const chart = expectReadableLayout(wrapper)
+    expect(cardFor(wrapper, 'osac-0.6', '2026-12-26')).toBeDefined()
+    expectReadableLayout(wrapper, 900)
+
+    const target = pointerTarget(chart)
+    const zoomedMin = wrapper.vm.xRange.min
+    wrapper.vm.onPointerDown({ button: 0, clientX: 600, pointerId: 1, currentTarget: target })
+    wrapper.vm.onPointerMove({ clientX: 420, currentTarget: target })
+    wrapper.vm.onPointerUp({ currentTarget: target })
+    expect(wrapper.vm.xRange.min).not.toBe(zoomedMin)
+    expectReadableLayout(wrapper)
+
+    wrapper.vm.resetZoom()
+    expectReadableLayout(wrapper)
+    expect(layout()).toEqual(defaultLayout)
+    expectReadableLayout(wrapper, 700)
+  })
+
+  it('staggers same-day milestones of releases on the same side and keeps each selectable', () => {
+    const releases = [
+      { id: 'a', displayName: 'Alpha', milestones: { releaseStart: '2026-11-20', ga: '2026-12-10' } },
+      { id: 'b', displayName: 'Beta', milestones: { releaseStart: '2026-11-25', ga: '2026-12-12' } },
+      { id: 'c', displayName: 'Gamma', milestones: { releaseStart: '2026-11-30', ga: '2026-12-10' } }
+    ]
+    const wrapper = mount(ReleaseTimeline, { props: { releases } })
+    const chart = expectReadableLayout(wrapper)
+    const alpha = cardFor(wrapper, 'a', '2026-12-10')
+    const gamma = cardFor(wrapper, 'c', '2026-12-10')
+    expect(alpha.x).toBe(gamma.x)
+    expect(alpha.y).not.toBe(gamma.y)
+    for (const box of [alpha, gamma]) {
+      wrapper.vm.onCanvasClick({ clientX: box.x + box.w / 2, clientY: box.y + box.h / 2, currentTarget: pointerTarget(chart) })
+    }
+    expect(wrapper.emitted('select-release')).toEqual([['a'], ['c']])
   })
 
   it('draws estimated milestones dashed with an Est. label and a rule tooltip', async () => {

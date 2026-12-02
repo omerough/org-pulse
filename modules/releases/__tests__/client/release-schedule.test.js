@@ -171,7 +171,7 @@ describe('resolveMilestones and chronologicalMilestones', () => {
   }
 
   it('lists milestones in definition order', () => {
-    expect(resolveMilestones(release).map(m => m.key)).toEqual(['releaseStart', 'planFreeze', 'codeFreeze', 'ga'])
+    expect(resolveMilestones(release).map(m => m.key)).toEqual(['planFreeze', 'releaseStart', 'codeFreeze', 'ga'])
     expect(resolveMilestones({})).toEqual([])
   })
 

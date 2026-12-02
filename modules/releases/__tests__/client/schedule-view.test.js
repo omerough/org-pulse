@@ -701,7 +701,7 @@ describe('ScheduleView milestones, estimates and timeline', () => {
   it('shows estimated Plan Freeze and Code Freeze columns for a configured project, without Feature Freeze', async () => {
     const wrapper = await mountWith(OSAC)
     expect(headers(wrapper)).toEqual([
-      'Release', 'Status', 'Planned schedule', 'Release Start', 'Plan Freeze', 'Code Freeze', 'Release Date'
+      'Release', 'Status', 'Planned schedule', 'Plan Freeze', 'Release Start', 'Code Freeze', 'Release Date'
     ])
     const codeFreeze = cell(wrapper, 'osac-0.6', 'Code Freeze')
     expect(codeFreeze.text()).toContain('Dec 19, 2026')

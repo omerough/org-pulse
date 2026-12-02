@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
-import { assignReleaseRows, buildTimelineNodes, releaseSides } from '../../client/components/timeline-model.js'
+import { assignReleaseRows, buildTimelineNodes, releaseSides, staggerCards } from '../../client/components/timeline-model.js'
 
 function release(name, milestones = {}, estimatedMilestones) {
   return { id: `proj-${name}`, displayName: `Proj ${name}`, fixVersions: [name], milestones, estimatedMilestones }
@@ -91,5 +91,64 @@ describe('releaseSides and assignReleaseRows', () => {
     const allAbove = assignReleaseRows(nodes, () => true, 14)
     expect(allAbove.rows).toEqual({ 'proj-0.6': 0, 'proj-0.7': 1, 'proj-0.8': 0, 'proj-0.9': 1 })
     expect(allAbove).toMatchObject({ aboveRows: 2, belowRows: 0 })
+  })
+})
+
+describe('staggerCards', () => {
+  const ROOMY = { above: 3, below: 3 }
+
+  function overlaps(cards, placements) {
+    const pairs = []
+    for (let i = 0; i < cards.length; i++) {
+      for (let j = i + 1; j < cards.length; j++) {
+        const a = placements[i]
+        const b = placements[j]
+        if (cards[i].above !== cards[j].above || a.lane !== b.lane) continue
+        if (a.left < b.left + cards[j].w && b.left < a.left + cards[i].w) pairs.push([i, j])
+      }
+    }
+    return pairs
+  }
+
+  it('keeps cards that fit centred on their anchor in the first lane', () => {
+    const cards = [{ x: 100, w: 80, above: true }, { x: 200, w: 80, above: true }, { x: 100, w: 80, above: false }]
+    expect(staggerCards(cards, ROOMY, 6, 10)).toEqual([
+      { lane: 0, left: 60 }, { lane: 0, left: 160 }, { lane: 0, left: 60 }
+    ])
+  })
+
+  it('stacks same-day and near-day cards on one side into separate lanes', () => {
+    const cards = [{ x: 300, w: 120, above: true }, { x: 300, w: 90, above: true }, { x: 305, w: 100, above: true }]
+    const placements = staggerCards(cards, ROOMY, 6, 10)
+    expect(placements.map(p => p.lane).sort()).toEqual([0, 1, 2])
+    expect(placements.every((p, i) => p.left === cards[i].x - cards[i].w / 2)).toBe(true)
+  })
+
+  it('respects the gap between neighbouring cards', () => {
+    const cards = [{ x: 100, w: 100, above: true }, { x: 205, w: 100, above: true }]
+    expect(staggerCards(cards, ROOMY, 6, 10).map(p => p.lane)).toEqual([0, 1])
+    expect(staggerCards(cards, ROOMY, 5, 10).map(p => p.lane)).toEqual([0, 0])
+  })
+
+  it('slides a card right within its stem inset once lanes run out', () => {
+    const cards = [{ x: 100, w: 100, above: true }, { x: 110, w: 100, above: true }, { x: 200, w: 100, above: true }]
+    const placements = staggerCards(cards, { above: 2, below: 2 }, 6, 10)
+    expect(placements.map(p => p.lane)).toEqual([0, 1, 0])
+    expect(placements[2]).toEqual({ lane: 0, left: 156 })
+    expect(overlaps(cards, placements)).toEqual([])
+
+    // Too far to slide without losing the stem: centred in the lane that frees up first.
+    const tooFar = staggerCards([cards[0], cards[1], { x: 160, w: 100, above: true }], { above: 2, below: 2 }, 6, 10)
+    expect(tooFar[2]).toEqual({ lane: 0, left: 110 })
+  })
+
+  it('falls back to the lane that frees up first when sliding cannot help', () => {
+    const cards = [{ x: 100, w: 100, above: true }, { x: 101, w: 120, above: true }, { x: 102, w: 100, above: true }]
+    expect(staggerCards(cards, { above: 2, below: 2 }, 6, 10)[2]).toEqual({ lane: 1, left: 52 })
+  })
+
+  it('treats a side without room as a single lane and keeps sides independent', () => {
+    const cards = [{ x: 100, w: 100, above: false }, { x: 100, w: 100, above: false }, { x: 100, w: 100, above: true }]
+    expect(staggerCards(cards, { above: 2, below: 0 }, 6, 10).map(p => p.lane)).toEqual([0, 0, 0])
   })
 })
