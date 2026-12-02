@@ -6,13 +6,13 @@ vi.mock('@shared/client/services/api.js', () => ({
   apiRequest: vi.fn()
 }))
 
-// jsdom cannot draw the Chart.js canvas; the timeline has its own tests.
+// The timeline has its own tests.
 vi.mock('../../client/components/ReleaseTimeline.vue', async () => {
   const { h } = await import('vue')
   return {
     default: {
       name: 'ReleaseTimeline',
-      props: ['releases', 'hidePast', 'focusReleaseIds'],
+      props: ['releases', 'focusReleaseIds'],
       emits: ['select-release'],
       render: () => h('div', { 'data-testid': 'timeline-stub' })
     }
@@ -769,13 +769,14 @@ describe('ScheduleView milestones, estimates and timeline', () => {
     const wrapper = await mountWith(FLIGHTCTL)
     const hideReleased = wrapper.find('[data-testid="hide-released"]')
     expect(hideReleased.element.checked).toBe(false)
-    expect(timeline(wrapper).props('hidePast')).toBe(false)
+    expect(timeline(wrapper).props('releases').map(r => r.id)).toContain('flightctl-1.4.1')
 
     await hideReleased.setValue(true)
     expect(row(wrapper, 'flightctl-1.4.1').exists()).toBe(false)
     expect(row(wrapper, 'flightctl-1.3.3').exists()).toBe(true)
-    expect(timeline(wrapper).props('hidePast')).toBe(true)
-    expect(timeline(wrapper).props('releases').map(r => r.id)).not.toContain('flightctl-1.4.1')
+    // The timeline gets exactly the table's releases, past milestones included.
+    expect(timeline(wrapper).props('releases').map(r => r.id))
+      .toEqual(wrapper.findAll('tbody tr').map(tr => tr.attributes('data-release-id')))
   })
 
   it('filters table and timeline by version pills labelled from fixVersions', async () => {
@@ -819,6 +820,16 @@ describe('ScheduleView milestones, estimates and timeline', () => {
     const gaProgress = cell(wrapper, 'osac-0.6', 'Release Date').find('[data-testid="milestone-progress"]')
     expect(gaProgress.classes()).not.toContain('border-dashed')
     expect(cell(wrapper, 'osac-0.5', 'Release Date').find('[data-testid="milestone-progress"]').exists()).toBe(false)
+  })
+
+  it('measures progress from the nearest earlier date, not a same-day milestone', async () => {
+    const wrapper = await mountWith([osacRelease('0.8', {
+      lifecycle: 'upcoming',
+      milestones: { releaseStart: '2026-11-22', codeFreeze: '2026-12-19', ga: '2026-12-19' }
+    })])
+    const width = header => cell(wrapper, 'osac-0.8', header).find('[data-testid="milestone-progress"] div').attributes('style')
+    expect(width('Code Freeze')).toContain('width: 37%')
+    expect(width('Release Date')).toContain('width: 37%')
   })
 
   it('highlights and scrolls to the release selected in the timeline, and clears it', async () => {

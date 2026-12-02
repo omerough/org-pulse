@@ -1,70 +1,94 @@
 import { describe, expect, it } from 'vitest'
 import {
-  computeFullRange,
-  capRange,
+  DAY_MS as DAY,
+  clampRange,
   computeDefaultRange,
-  focusTimestamps,
-  focusVisibleCount,
-  computeFocusRange
+  computeFocusRange,
+  computeFullRange,
+  computePanRange,
+  computeWheelRange
 } from '../../client/components/timeline-range.js'
 
-var DAY = 86400000
-var today = Date.parse('2026-09-21T00:00:00')
-var full = { min: today - 10 * DAY, max: today + 30 * DAY }
+const today = new Date(2026, 8, 21).getTime()
+const full = { min: 0, max: 400 * DAY }
+const LIMITS = { minSpan: 2 * DAY, maxSpan: 180 * DAY }
+const span = range => range.max - range.min
 
-describe('timeline-range', function () {
-  it('handles empty and invalid node collections', function () {
-    expect(computeFullRange([], today, DAY)).toEqual({ min: 0, max: 1 })
-    expect(computeFullRange([{ date: 'invalid' }], today, DAY)).toEqual({ min: 0, max: 1 })
+describe('clampRange', () => {
+  it('shifts a window back inside the bounds without changing its span', () => {
+    expect(clampRange({ min: -5 * DAY, max: 25 * DAY }, full)).toEqual({ min: 0, max: 30 * DAY })
+    expect(clampRange({ min: 390 * DAY, max: 420 * DAY }, full)).toEqual({ min: 370 * DAY, max: 400 * DAY })
+    expect(clampRange({ min: 10 * DAY, max: 40 * DAY }, full)).toEqual({ min: 10 * DAY, max: 40 * DAY })
   })
 
-  it('includes today and pads a valid node range', function () {
-    var result = computeFullRange([{ date: '2026-10-01' }, { date: '2026-08-01' }], today, DAY)
-    expect(result.min).toBeLessThan(today)
-    expect(result.max).toBeGreaterThan(today)
+  it('shrinks only a window wider than the bounds', () => {
+    expect(clampRange({ min: -100 * DAY, max: 500 * DAY }, full)).toEqual(full)
+  })
+})
+
+describe('computeWheelRange', () => {
+  it('keeps the full maximum window when zooming out next to an edge', () => {
+    // Pivots on the far side push the grown window past the edge, so it must shift rather than shrink.
+    const nearLeft = computeWheelRange({ min: DAY, max: 171 * DAY }, full, 171 * DAY, false, LIMITS)
+    expect(span(nearLeft)).toBe(180 * DAY)
+    expect(nearLeft.min).toBe(0)
+    const nearRight = computeWheelRange({ min: 229 * DAY, max: 399 * DAY }, full, 229 * DAY, false, LIMITS)
+    expect(span(nearRight)).toBe(180 * DAY)
+    expect(nearRight.max).toBe(400 * DAY)
   })
 
-  it('caps a range only when it exceeds the maximum', function () {
-    expect(capRange({ min: 10, max: 20 }, { min: 0, max: 30 }, 180, DAY))
-      .toEqual({ min: 10, max: 20 })
-    var capped = capRange({ min: 0, max: 400 * DAY }, { min: 0, max: 400 * DAY }, 180, DAY)
-    expect(capped.max - capped.min).toBe(180 * DAY)
-    expect(capped.min).toBeGreaterThan(0)
+  it('zooms around the pivot', () => {
+    const current = { min: 100 * DAY, max: 120 * DAY }
+    const zoomed = computeWheelRange(current, full, 110 * DAY, true, LIMITS)
+    expect(span(zoomed)).toBeCloseTo(20 * DAY * 0.87, 3)
+    expect((zoomed.min + zoomed.max) / 2).toBeCloseTo(110 * DAY, 3)
   })
 
-  it('computes past-hidden and centered default windows', function () {
-    var defaults = { windowDays: 29, maxVisibleDays: 180 }
-    var hidden = computeDefaultRange(full, today, true, defaults, DAY)
-    var centered = computeDefaultRange(full, today, false, defaults, DAY)
-    expect(hidden.min).toBeLessThan(today)
-    expect(centered.min).toBeLessThan(today)
-    expect(centered.max).toBeGreaterThan(today)
+  it('returns the current window unchanged at either zoom limit', () => {
+    const widest = { min: 100 * DAY, max: 280 * DAY }
+    expect(computeWheelRange(widest, full, 150 * DAY, false, LIMITS)).toEqual(widest)
+    const narrowest = { min: 100 * DAY, max: 102 * DAY }
+    expect(computeWheelRange(narrowest, full, 101 * DAY, true, LIMITS)).toEqual(narrowest)
   })
 
-  it('fits extreme defaults back through the capped full range', function () {
-    var narrow = { min: today, max: today }
-    var defaults = { windowDays: 29, maxVisibleDays: 180 }
-    expect(computeDefaultRange(narrow, today, true, defaults, DAY).max).toBe(today)
-    expect(computeDefaultRange(narrow, today, false, defaults, DAY).max).toBe(today)
+  it('never narrows a window wider than the maximum when zooming out', () => {
+    const fitted = { min: 50 * DAY, max: 300 * DAY }
+    expect(computeWheelRange(fitted, full, 100 * DAY, false, LIMITS)).toEqual(fitted)
+    expect(span(computeWheelRange(fitted, full, 100 * DAY, true, LIMITS))).toBeLessThan(span(fitted))
+  })
+})
+
+describe('computePanRange', () => {
+  it('moves with the pointer and stops at both edges with the same span', () => {
+    const start = { min: 100 * DAY, max: 110 * DAY }
+    expect(computePanRange(start, 0, 100, full)).toEqual(start)
+    expect(computePanRange(start, 3000, 100, full)).toEqual({ min: 0, max: 10 * DAY })
+    expect(computePanRange(start, -3000, 100, full)).toEqual({ min: 390 * DAY, max: 400 * DAY })
+  })
+})
+
+describe('full, default and focus ranges', () => {
+  it('spans every node, today and the history, with padding', () => {
+    const nodes = [{ ts: today - 60 * DAY }, { ts: today + 40 * DAY }]
+    const range = computeFullRange(nodes, today, 30)
+    expect(range.min).toBeLessThan(today - 60 * DAY)
+    expect(range.max).toBeGreaterThan(today + 40 * DAY)
+    expect(computeFullRange([], today, 30)).toEqual({ min: today - 30 * DAY, max: today + 7 * DAY })
   })
 
-  it('finds focused release timestamps and visible counts', function () {
-    var nodes = [
-      { date: '2026-09-23', releases: [{ id: 'rhoai-3.6' }] },
-      { date: '2026-10-01', releases: [{ id: 'other' }, null] },
-      { date: 'invalid', releases: [{ id: 'rhoai-3.6' }] }
-    ]
-    var timestamps = focusTimestamps(nodes, ['rhoai-3.6'])
-    expect(timestamps).toHaveLength(1)
-    expect(focusTimestamps(nodes, [])).toEqual([])
-    expect(focusVisibleCount(nodes, { min: today, max: today + 5 * DAY })).toBe(1)
+  it('opens on a window around today, kept inside the full range', () => {
+    const wide = { min: today - 100 * DAY, max: today + 100 * DAY }
+    expect(computeDefaultRange(wide, today, 29, 9)).toEqual({ min: today - 9 * DAY, max: today + 20 * DAY })
+    const endsSoon = { min: today - 100 * DAY, max: today + 5 * DAY }
+    expect(computeDefaultRange(endsSoon, today, 29, 9)).toEqual({ min: today - 24 * DAY, max: today + 5 * DAY })
   })
 
-  it('computes focus ranges and rejects empty or inverted ranges', function () {
-    expect(computeFocusRange([], today, full, { left: 7, right: 3 }, DAY)).toBe(null)
-    var result = computeFocusRange([today + 10 * DAY, today + 5 * DAY], today, full, { left: 1, right: 1 }, DAY)
-    expect(result.min).toBe(today - DAY)
-    expect(result.max).toBe(today + 11 * DAY)
-    expect(computeFocusRange([today], today, { min: today, max: today }, { left: 1, right: 1 }, DAY)).toBe(null)
+  it('fits focused milestones and today with padding, beyond the manual zoom limit', () => {
+    const wide = { min: today - 400 * DAY, max: today + 400 * DAY }
+    const pads = { left: 7, right: 3 }
+    expect(computeFocusRange([], today, wide, pads)).toBe(null)
+    expect(computeFocusRange([today + 10 * DAY, today + 5 * DAY], today, wide, pads))
+      .toEqual({ min: today - 7 * DAY, max: today + 13 * DAY })
+    expect(span(computeFocusRange([today + 300 * DAY], today, wide, pads))).toBe(310 * DAY)
   })
 })

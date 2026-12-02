@@ -125,7 +125,7 @@ test.describe('Releases Module @releases', () => {
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
     await expect(page.getByTestId('release-timeline')).toBeVisible();
-    await expect(page.getByTestId('release-timeline').locator('canvas')).toHaveCount(1);
+    await expect(page.getByTestId('timeline-svg')).toHaveCount(1);
     await expect(page.getByTestId('milestone-countdown-card').first()).toBeVisible();
     const headers = page.locator('thead th');
     await expect(headers.filter({ hasText: 'Plan Freeze' })).toHaveCount(1);

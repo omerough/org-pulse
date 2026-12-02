@@ -160,7 +160,6 @@
         v-if="allSortedReleases.length"
         :key="projectId"
         :releases="allSortedReleases"
-        :hide-past="hideReleased"
         :focus-release-ids="focusReleaseIds"
         @select-release="toggleSelectedRelease"
       />
@@ -340,10 +339,12 @@ function nextMilestone(release) {
   return null
 }
 
+// Nearest strictly earlier date: a same-day predecessor would make a zero-length interval.
 function previousMilestoneDate(release, key) {
   const milestones = chronologicalMilestones(release)
-  const index = milestones.findIndex(m => m.key === key)
-  return index > 0 ? milestones[index - 1].date : null
+  const current = milestones.find(m => m.key === key)
+  const earlier = current ? milestones.filter(m => m.date < current.date) : []
+  return earlier.length ? earlier[earlier.length - 1].date : null
 }
 
 // ── Computed ──

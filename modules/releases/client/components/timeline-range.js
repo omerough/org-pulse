@@ -1,87 +1,50 @@
-import { parseDate } from '../utils/releaseSchedule.js'
+export var DAY_MS = 86400000
 
-export function computeFullRange(nodes, todayTs, dayMs) {
-  if (!nodes.length) return { min: 0, max: 1 }
-  var first = parseDate(nodes[0].date)
-  var last = parseDate(nodes[nodes.length - 1].date)
-  if (!first || !last) return { min: 0, max: 1 }
-  var minTs = Math.min(first.getTime(), todayTs)
-  var maxTs = Math.max(last.getTime(), todayTs)
-  var range = maxTs - minTs
-  var pad = Math.max(range * 0.05, dayMs * 7)
-  return { min: minTs - pad, max: maxTs + pad }
+/**
+ * Fit a window inside `full`: the span is kept unless it exceeds the full
+ * span, and the window shifts (never shrinks) to stay within the bounds.
+ */
+export function clampRange(range, full) {
+  var span = Math.min(range.max - range.min, full.max - full.min)
+  var min = Math.min(Math.max(range.min, full.min), full.max - span)
+  return { min: min, max: min + span }
 }
 
-export function capRange(range, full, maxVisibleDays, dayMs) {
-  var maxSpan = maxVisibleDays * dayMs
-  var span = range.max - range.min
-  if (span <= maxSpan) return range
-  var center = (range.min + range.max) / 2
-  var min = Math.max(center - maxSpan / 2, full.min)
-  var max = min + maxSpan
-  if (max > full.max) { max = full.max; min = max - maxSpan }
-  if (min < full.min) min = full.min
-  return { min: min, max: max }
+/** Every node and today, padded, plus `historyDays` of scrollable history before today. */
+export function computeFullRange(nodes, todayTs, historyDays) {
+  var minTs = nodes.length ? Math.min(nodes[0].ts, todayTs) : todayTs
+  var maxTs = nodes.length ? Math.max(nodes[nodes.length - 1].ts, todayTs) : todayTs
+  var pad = Math.max((maxTs - minTs) * 0.05, 7 * DAY_MS)
+  return { min: Math.min(minTs - pad, todayTs - historyDays * DAY_MS), max: maxTs + pad }
 }
 
-export function computeDefaultRange(full, todayTs, hidePast, defaults, dayMs) {
-  if (hidePast) {
-    var padLeft = 1.5 * dayMs
-    var windowSpan = defaults.windowDays * dayMs
-    var min = todayTs - padLeft
-    var max = min + windowSpan
-    if (max > full.max) { max = full.max; min = max - windowSpan }
-    if (min > todayTs - padLeft) min = todayTs - padLeft
-    if (max <= min) return capRange(full, full, defaults.maxVisibleDays, dayMs)
-    return { min: min, max: max }
-  }
-  var leftDays = Math.round(defaults.windowDays * 0.3) * dayMs
-  var rightDays = defaults.windowDays * dayMs - leftDays
-  var centeredMin = Math.max(todayTs - leftDays, full.min)
-  var centeredMax = Math.min(todayTs + rightDays, full.max)
-  if (centeredMax <= centeredMin) return capRange(full, full, defaults.maxVisibleDays, dayMs)
-  return { min: centeredMin, max: centeredMax }
+export function computeDefaultRange(full, todayTs, windowDays, pastDays) {
+  var min = todayTs - pastDays * DAY_MS
+  return clampRange({ min: min, max: min + windowDays * DAY_MS }, full)
 }
 
-export function focusTimestamps(nodes, ids) {
-  if (!ids || !ids.length) return []
-  var idSet = {}
-  for (var i = 0; i < ids.length; i++) idSet[ids[i]] = true
-  var out = []
-  for (var j = 0; j < nodes.length; j++) {
-    var rels = nodes[j].releases || []
-    var match = false
-    for (var k = 0; k < rels.length; k++) {
-      if (rels[k] && idSet[rels[k].id]) { match = true; break }
-    }
-    if (!match) continue
-    var d = parseDate(nodes[j].date)
-    if (d) out.push(d.getTime())
-  }
-  return out
+/**
+ * Zoom around `pivot`. Zooming out never shrinks a window that is already
+ * wider than `maxSpan` (a focus fit may be), and a zoom that cannot change the
+ * span returns the current window unchanged.
+ */
+export function computeWheelRange(current, full, pivot, zoomIn, limits) {
+  var span = current.max - current.min
+  var next = Math.min(Math.max(span * (zoomIn ? 0.87 : 1.15), limits.minSpan), Math.max(limits.maxSpan, span))
+  if (next === span) return clampRange(current, full)
+  var min = pivot - next * ((pivot - current.min) / span)
+  return clampRange({ min: min, max: min + next }, full)
 }
 
-export function focusVisibleCount(nodes, range) {
-  var count = 0
-  for (var i = 0; i < nodes.length; i++) {
-    var d = parseDate(nodes[i].date)
-    if (d) {
-      var ts = d.getTime()
-      if (ts >= range.min && ts <= range.max) count++
-    }
-  }
-  return count
+export function computePanRange(start, dx, pixelWidth, full) {
+  var shift = -(dx / pixelWidth) * (start.max - start.min)
+  return clampRange({ min: start.min + shift, max: start.max + shift }, full)
 }
 
-export function computeFocusRange(timestamps, todayTs, full, pads, dayMs) {
+/** Window holding the given milestones and today; deliberately not capped to the manual zoom limit. */
+export function computeFocusRange(timestamps, todayTs, full, pads) {
   if (!timestamps.length) return null
-  var sorted = timestamps.slice().sort(function (a, b) { return a - b })
-  var lo = Math.min(sorted[0], todayTs)
-  var hi = Math.max(sorted[sorted.length - 1], todayTs)
-  var min = lo - pads.left * dayMs
-  var max = hi + pads.right * dayMs
-  if (max > full.max) max = full.max
-  if (min < full.min) min = full.min
-  if (max <= min) return null
-  return { min: min, max: max }
+  var lo = Math.min.apply(null, timestamps.concat(todayTs)) - pads.left * DAY_MS
+  var hi = Math.max.apply(null, timestamps.concat(todayTs)) + pads.right * DAY_MS
+  return clampRange({ min: lo, max: hi }, full)
 }
