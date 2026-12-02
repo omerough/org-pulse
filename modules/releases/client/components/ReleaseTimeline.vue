@@ -1,10 +1,10 @@
 <script setup>
-import { computed, ref, watch, nextTick, onUnmounted } from 'vue'
+import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { todayMidnight } from '../utils/releaseSchedule.js'
 import { buildTimelineNodes, releaseSides } from './timeline-model.js'
 import {
   CARD_FONTS, CARD_LINE_H, CARD_PAD, DISTANCE_FONT_PX, TICK_FONT_PX, TICK_LABEL_Y, TICK_WEEK_Y, TIMELINE_HEIGHT,
-  TODAY_LABEL_H, TODAY_LABEL_TOP, layoutTimeline
+  TODAY_LABEL_H, TODAY_LABEL_TOP, layoutTimeline, truncateText
 } from './timeline-layout.js'
 import {
   DAY_MS, clampRange, computeDefaultRange, computeFocusRange, computeFullRange, computePanRange, computeWheelRange
@@ -82,6 +82,14 @@ var cardWidths = computed(function () {
   return widths
 })
 
+// Cards are capped at the plot width, so an over-long line is cut short here;
+// the card's tooltip keeps the full text.
+function cardLine(card, index) {
+  var node = card.node
+  var font = CARD_FONTS[index]
+  return truncateText([node.groupLabel, node.msLabel, node.dateLabel][index], card.w - 2 * CARD_PAD, font.px, font.bold, measureText)
+}
+
 var todayLabel = computed(function () {
   var next = nodes.value.find(function (node) { return node.days >= 0 })
   var lines = [{ text: 'YOU ARE HERE', px: 11, bold: true, dy: 5 }]
@@ -151,12 +159,24 @@ function fitToFocus() {
   if (range) zoom.value = range
 }
 
+function fitIfFocusHidden() {
+  if (props.focusReleaseIds.length && !focusIsVisible()) fitToFocus()
+}
+
 // Fit only when none of the focused milestones are visible; clearing the focus
 // keeps the current view. Runs after the flush so nodes and layout are current.
 watch(function () { return props.focusReleaseIds.join(',') }, function (val) {
   if (!val) return
-  nextTick(function () {
-    if (props.focusReleaseIds.length && !focusIsVisible()) fitToFocus()
+  nextTick(fitIfFocusHidden)
+})
+
+// A timeline mounted with a focus already set fits once the plot has a width.
+onMounted(function () {
+  if (layout.value) { fitIfFocusHidden(); return }
+  var stop = watch(layout, function (ready) {
+    if (!ready) return
+    stop()
+    fitIfFocusHidden()
   })
 })
 
@@ -184,7 +204,8 @@ function clearTransientState() {
 // Only vertical scrolling zooms, and the wheel is captured only when it changes
 // the zoom, so the page keeps scrolling sideways and at the limits.
 function onWheel(event) {
-  if (Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || !inPlot(event)) return
+  // A pan in progress would overwrite the zoom on its next move.
+  if (drag || Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || !inPlot(event)) return
   var l = layout.value
   var range = xRange.value
   var pivot = range.min + ((plotX(event) - l.plotLeft) / (l.plotRight - l.plotLeft)) * (range.max - range.min)
@@ -198,16 +219,19 @@ function onWheel(event) {
   zoom.value = next
 }
 
+// A drag belongs to the pointer that started it. A second pointer is ignored; a
+// repeated pointerdown from the same pointer means the release was missed.
 function onPointerDown(event) {
+  if (drag && event.pointerId !== drag.pointerId) return
   suppressClick = false
   if (event.button !== 0 || !inPlot(event)) return
   drag = { clientX: event.clientX, range: xRange.value, pointerId: event.pointerId }
 }
 
 function onPointerMove(event) {
-  if (!drag) return
+  if (!drag || event.pointerId !== drag.pointerId) return
   // Before capture, a release outside the plot never reaches it; trust the live button state.
-  if (!(event.buttons & 1)) { onPointerUp(); return }
+  if (!(event.buttons & 1)) { endDrag(); return }
   var dx = event.clientX - drag.clientX
   if (!dragging.value) {
     if (Math.abs(dx) <= DRAG_THRESHOLD) return
@@ -220,10 +244,15 @@ function onPointerMove(event) {
   zoom.value = computePanRange(drag.range, dx, l.plotRight - l.plotLeft, fullRange.value)
 }
 
-function onPointerUp() {
+function endDrag() {
   suppressClick = dragging.value
   drag = null
   dragging.value = false
+}
+
+function onPointerUp(event) {
+  if (drag && event.pointerId !== drag.pointerId) return
+  endDrag()
 }
 
 function closestAttr(event, name) {
@@ -456,17 +485,17 @@ function distancePath(seg) {
             <text
               :x="card.left + card.w / 2" :y="card.top + CARD_PAD" text-anchor="middle" dominant-baseline="hanging"
               :font-size="CARD_FONTS[0].px" font-weight="bold" class="fill-gray-700 dark:fill-gray-300"
-            >{{ card.node.groupLabel }}</text>
+            >{{ cardLine(card, 0) }}</text>
             <text
               :x="card.left + card.w / 2" :y="card.top + CARD_PAD + CARD_LINE_H" text-anchor="middle" dominant-baseline="hanging"
               :font-size="CARD_FONTS[1].px"
               :class="card.node.isPast ? 'fill-gray-500 dark:fill-gray-400' : 'fill-blue-500 dark:fill-blue-400'"
-            >{{ card.node.msLabel }}</text>
+            >{{ cardLine(card, 1) }}</text>
             <text
               :x="card.left + card.w / 2" :y="card.top + CARD_PAD + 2 * CARD_LINE_H" text-anchor="middle" dominant-baseline="hanging"
               :font-size="CARD_FONTS[2].px"
               :class="card.node.isPast ? 'fill-gray-400 dark:fill-gray-500' : 'fill-gray-500 dark:fill-gray-400'"
-            >{{ card.node.dateLabel }}</text>
+            >{{ cardLine(card, 2) }}</text>
           </g>
 
           <g class="pointer-events-none">

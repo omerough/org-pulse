@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { buildTimelineNodes, releaseSides } from '../../client/components/timeline-model.js'
 import {
-  DISTANCE_FONT_PX, TICK_FONT_PX, TICK_WEEK_Y, TIMELINE_HEIGHT, TODAY_LABEL_H, TODAY_LABEL_TOP, layoutTimeline, placeCards
+  DISTANCE_FONT_PX, TICK_FONT_PX, TICK_WEEK_Y, TIMELINE_HEIGHT, TODAY_LABEL_H, TODAY_LABEL_TOP, layoutTimeline, placeCards,
+  truncateText
 } from '../../client/components/timeline-layout.js'
 
 const DAY = 86400000
@@ -31,7 +32,7 @@ const CADENCE = [
 function layoutFor(releases, options = {}) {
   const nodes = buildTimelineNodes(releases)
   const cardWidths = {}
-  for (const n of nodes) cardWidths[n.key] = Math.max(n.groupLabel.length, n.msLabel.length, n.dateLabel.length) * 7 + 8
+  for (const n of nodes) cardWidths[n.key] = options.cardWidth || Math.max(n.groupLabel.length, n.msLabel.length, n.dateLabel.length) * 7 + 8
   return layoutTimeline(nodes, {
     range: options.range || DEFAULT_RANGE,
     width: options.width || 1200,
@@ -88,6 +89,30 @@ describe('layoutTimeline', () => {
     expectReadable(layoutFor(CADENCE))
     const wide = { min: TODAY - 30 * DAY, max: TODAY + 150 * DAY }
     for (const width of [1200, 900, 700]) expectReadable(layoutFor(CADENCE, { range: wide, width }))
+  })
+
+  it('caps cards wider than the plot at its width', () => {
+    const layout = layoutFor(CADENCE, { width: 280, cardWidth: 360, range: { min: TODAY - 9 * DAY, max: TODAY + 3 * DAY } })
+    expect(layout.cards.length).toBeGreaterThan(0)
+    for (const card of layout.cards) {
+      expect(card.w).toBe(280)
+      expect(card.left).toBe(0)
+    }
+  })
+
+  it('keeps release ids that match inherited object keys apart', () => {
+    for (const id of ['constructor', '__proto__', 'toString']) {
+      const releases = [
+        release(id, { releaseStart: '2026-12-05', ga: '2026-12-20' }),
+        release('other', { releaseStart: '2026-12-06', ga: '2026-12-21' })
+      ]
+      const sides = releaseSides(buildTimelineNodes(releases))
+      expect(sides[id]).toBe(true)
+      expect(sides.other).toBe(false)
+      const layout = layoutFor(releases)
+      expect(layout.dots).toHaveLength(4)
+      expect(layout.distances.length).toBeGreaterThan(0)
+    }
   })
 
   it('stacks same-day milestones that exceed the lanes instead of covering them', () => {
@@ -171,6 +196,19 @@ describe('layoutTimeline', () => {
     const layout = layoutFor([release('jan', { ga: '2027-01-01' })], { range })
     // Dec gives way to today (Dec 2) and Jan to the milestone on Jan 1.
     expect(layout.ticks.map(t => t.label)).toEqual(['Nov', 'Feb 2027', 'Mar'])
+  })
+})
+
+describe('truncateText', () => {
+  const measure = text => text.length * 10
+
+  it('leaves text that fits unchanged', () => {
+    expect(truncateText('abcde', 50, 13, false, measure)).toBe('abcde')
+  })
+
+  it('cuts the longest prefix that fits with an ellipsis', () => {
+    expect(truncateText('abcdefghij', 55, 13, false, measure)).toBe('abcd\u2026')
+    expect(truncateText('abcdefghij', 5, 13, false, measure)).toBe('\u2026')
   })
 })
 

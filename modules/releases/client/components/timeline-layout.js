@@ -48,6 +48,25 @@ var TICK_NODE_CLEARANCE = 40
 var TICK_MONTH_CLEARANCE = 15
 var MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 var DAY_MS = 86400000
+var ELLIPSIS = '\u2026'
+// Measured widths of fitting text can differ from the card's by float error.
+var FIT_TOLERANCE = 0.5
+
+/**
+ * `text` unchanged when it fits `maxWidth`, else its longest prefix that fits
+ * with an ellipsis appended. `measure(text, px, bold)` returns the width.
+ */
+export function truncateText(text, maxWidth, px, bold, measure) {
+  if (measure(text, px, bold) <= maxWidth + FIT_TOLERANCE) return text
+  var lo = 0
+  var hi = text.length
+  while (lo < hi) {
+    var mid = Math.ceil((lo + hi) / 2)
+    if (measure(text.slice(0, mid).trimEnd() + ELLIPSIS, px, bold) <= maxWidth) lo = mid
+    else hi = mid - 1
+  }
+  return text.slice(0, lo).trimEnd() + ELLIPSIS
+}
 
 function laneCapacity(space, offset) {
   return Math.max(1, Math.floor((space - offset - CARD_H) / LANE_STEP) + 1)
@@ -138,7 +157,7 @@ function buildTicks(range, xOf, nodeXs, todayX, plotRight, measure) {
  */
 function buildDistances(visible, todayX, axisY, measure) {
   var groups = []
-  var byId = {}
+  var byId = Object.create(null)
   visible.forEach(function (item) {
     var group = byId[item.node.groupId]
     if (!group) {
@@ -214,7 +233,7 @@ function buildDistances(visible, todayX, axisY, measure) {
  * @param {Array} nodes  buildTimelineNodes output (sorted by date).
  * @param {object} options
  *   range {min,max}, width, height, todayTs, sides {groupId: above},
- *   cardWidths {nodeKey: px}, measure(text, px, bold) → px, showDistances.
+ *   cardWidths {nodeKey: px} (capped at `width`; the renderer truncates the text), measure(text, px, bold) → px, showDistances.
  */
 export function layoutTimeline(nodes, options) {
   var range = options.range
@@ -240,7 +259,7 @@ export function layoutTimeline(nodes, options) {
   var visible = []
   nodes.forEach(function (node) {
     if (node.ts >= range.min && node.ts <= range.max) {
-      visible.push({ node: node, x: xOf(node.ts), above: aboveOf(node), w: options.cardWidths[node.key] })
+      visible.push({ node: node, x: xOf(node.ts), above: aboveOf(node), w: Math.min(options.cardWidths[node.key], width) })
     }
   })
 

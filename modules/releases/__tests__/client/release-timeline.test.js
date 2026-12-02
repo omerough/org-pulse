@@ -46,7 +46,9 @@ async function mountTimeline(props) {
 const card = (wrapper, releaseId, date) =>
   wrapper.find(`[data-testid="timeline-card"][data-release-id="${releaseId}"][data-date="${date}"]`)
 const pointer = { setPointerCapture: () => {} }
-const move = (wrapper, clientX, buttons = 1) => wrapper.vm.onPointerMove({ clientX, buttons, currentTarget: pointer })
+const move = (wrapper, clientX, buttons = 1, pointerId = 1) =>
+  wrapper.vm.onPointerMove({ clientX, buttons, pointerId, currentTarget: pointer })
+const up = (wrapper, pointerId = 1) => wrapper.vm.onPointerUp({ pointerId })
 const wheel = (wrapper, deltaY, deltaX = 0) => {
   const preventDefault = vi.fn()
   wrapper.vm.onWheel({ clientX: 600, deltaX, deltaY, preventDefault })
@@ -188,7 +190,7 @@ describe('ReleaseTimeline', () => {
     const before = wrapper.vm.xRange
     wrapper.vm.onPointerDown({ button: 0, clientX: 500, pointerId: 1 })
     move(wrapper, 560)
-    wrapper.vm.onPointerUp()
+    up(wrapper)
     await target.trigger('click')
     expect(wrapper.emitted('select-release')).toBeUndefined()
     expect(wrapper.vm.xRange.min).toBeLessThan(before.min)
@@ -199,7 +201,7 @@ describe('ReleaseTimeline', () => {
     // A press without movement is still a click.
     wrapper.vm.onPointerDown({ button: 0, clientX: 500, pointerId: 1 })
     move(wrapper, 502)
-    wrapper.vm.onPointerUp()
+    up(wrapper)
     await card(wrapper, 'osac-0.6', '2026-12-19').trigger('click')
     expect(wrapper.emitted('select-release')).toEqual([['osac-0.6']])
   })
@@ -218,6 +220,77 @@ describe('ReleaseTimeline', () => {
     await flushPromises()
     expect(wrapper.vm.isZoomed).toBe(true)
     expect(card(wrapper, 'later', '2027-02-01').exists()).toBe(true)
+  })
+
+  it('fits a release that is already focused when the timeline mounts', async () => {
+    const edge = { id: 'edge', displayName: 'Edge', milestones: { ga: '2026-12-22' } }
+    const later = { id: 'later', displayName: 'Later', milestones: { ga: '2027-02-01' } }
+    const wrapper = await mountTimeline({ releases: [edge, later], focusReleaseIds: ['later'] })
+    expect(wrapper.vm.isZoomed).toBe(true)
+    expect(card(wrapper, 'later', '2027-02-01').exists()).toBe(true)
+
+    const visible = await mountTimeline({ releases: [edge, later], focusReleaseIds: ['edge'] })
+    expect(visible.vm.isZoomed).toBe(false)
+  })
+
+  it('keeps a pan with the pointer that started it', async () => {
+    const wrapper = await mountTimeline({ releases: OSAC })
+    const before = wrapper.vm.xRange
+    wrapper.vm.onPointerDown({ button: 0, clientX: 500, pointerId: 1 })
+    wrapper.vm.onPointerDown({ button: 0, clientX: 900, pointerId: 2 })
+    move(wrapper, 900, 1, 2)
+    expect(wrapper.vm.isZoomed).toBe(false)
+
+    move(wrapper, 560)
+    const panned = wrapper.vm.xRange
+    expect(panned.min).toBeLessThan(before.min)
+    up(wrapper, 2)
+    move(wrapper, 580)
+    expect(wrapper.vm.dragging).toBe(true)
+    expect(wrapper.vm.xRange.min).toBeLessThan(panned.min)
+
+    up(wrapper, 1)
+    expect(wrapper.vm.dragging).toBe(false)
+    await card(wrapper, 'osac-0.6', '2026-12-19').trigger('click')
+    expect(wrapper.emitted('select-release')).toBeUndefined()
+  })
+
+  it('lets a repeated pointerdown from the same pointer replace a drag whose release was missed', async () => {
+    const wrapper = await mountTimeline({ releases: OSAC })
+    wrapper.vm.onPointerDown({ button: 0, clientX: 500, pointerId: 1 })
+    wrapper.vm.onPointerDown({ button: 0, clientX: 300, pointerId: 1 })
+    move(wrapper, 360)
+    expect(wrapper.vm.dragging).toBe(true)
+    up(wrapper)
+    wrapper.vm.resetZoom()
+
+    wrapper.vm.onPointerDown({ button: 0, clientX: 300, pointerId: 1 })
+    move(wrapper, 302)
+    up(wrapper)
+    await card(wrapper, 'osac-0.6', '2026-12-19').trigger('click')
+    expect(wrapper.emitted('select-release')).toEqual([['osac-0.6']])
+  })
+
+  it('ignores wheel zoom while a drag is held, so the next move does not undo it', async () => {
+    const wrapper = await mountTimeline({ releases: OSAC })
+    wrapper.vm.onPointerDown({ button: 0, clientX: 500, pointerId: 1 })
+    move(wrapper, 560)
+    const panned = wrapper.vm.xRange
+    expect(wheel(wrapper, -1)).not.toHaveBeenCalled()
+    expect(wrapper.vm.xRange).toEqual(panned)
+    up(wrapper)
+    expect(wheel(wrapper, -1)).toHaveBeenCalled()
+  })
+
+  it('keeps a card wider than the plot inside it, truncating its text but not its tooltip', async () => {
+    const long = 'Very long release name '.repeat(80)
+    const wrapper = await mountTimeline({ releases: [{ id: 'long', displayName: long, milestones: { ga: '2026-12-10' } }] })
+    const group = card(wrapper, 'long', '2026-12-10')
+    expect(Number(group.find('rect').attributes('width'))).toBeLessThanOrEqual(1200)
+    const lines = group.findAll('text').map(t => t.text())
+    expect(lines[0].endsWith('\u2026')).toBe(true)
+    expect(lines[1]).toBe('Release Date')
+    expect(group.find('title').text()).toContain(long)
   })
 
   it('draws estimated milestones dashed with an Est. label, a rule tooltip and a legend', async () => {

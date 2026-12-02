@@ -52,7 +52,7 @@ export function buildTimelineNodes(releases) {
 
 /** Sides alternate by release order (earliest milestone first), starting above. */
 export function releaseSides(nodes) {
-  var sides = {}
+  var sides = Object.create(null)
   var count = 0
   nodes.forEach(function (node) {
     if (sides[node.groupId] === undefined) sides[node.groupId] = count++ % 2 === 0
