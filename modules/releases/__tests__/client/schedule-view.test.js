@@ -1,14 +1,30 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
 vi.mock('@shared/client/services/api.js', () => ({
   apiRequest: vi.fn()
 }))
 
+// jsdom cannot draw the Chart.js canvas; the timeline has its own tests.
+vi.mock('../../client/components/ReleaseTimeline.vue', async () => {
+  const { h } = await import('vue')
+  return {
+    default: {
+      name: 'ReleaseTimeline',
+      props: ['releases', 'hidePast', 'focusReleaseIds'],
+      emits: ['select-release'],
+      render: () => h('div', { 'data-testid': 'timeline-stub' })
+    }
+  }
+})
+
 import { apiRequest } from '@shared/client/services/api.js'
 import { setDefaultProjectId } from '@shared/client/composables/useProjectId.js'
 import ScheduleView from '../../client/views/ScheduleView.vue'
+
+// Mounted views watch the shared project id; leaked ones would refetch on every switch.
+enableAutoUnmount(afterEach)
 
 function makeRelease(id, opts = {}) {
   return {
@@ -178,7 +194,7 @@ describe('ScheduleView', () => {
     expect(futureRow.classes()).not.toContain('opacity-75')
   })
 
-  it('shows global next milestone banner', async () => {
+  it('shows the nearest milestone as a countdown card', async () => {
     const futureDate = new Date()
     futureDate.setDate(futureDate.getDate() + 5)
     const dateStr = futureDate.toISOString().split('T')[0]
@@ -191,8 +207,10 @@ describe('ScheduleView', () => {
     const wrapper = mount(ScheduleView)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('RHOAI-3.5')
-    expect(wrapper.text()).toContain('Release Start')
+    const firstCard = wrapper.find('[data-testid="milestone-countdown-card"]')
+    expect(firstCard.text()).toContain('RHOAI-3.5')
+    expect(firstCard.text()).toContain('Release Start')
+    expect(firstCard.text()).toContain('5')
     expect(wrapper.text()).not.toContain('Plan Freeze')
     expect(wrapper.text()).toContain('5d')
   })
@@ -409,7 +427,9 @@ describe('ScheduleView release lifecycle and visibility', () => {
       makeProjectRelease('0.10.0-rc7', { ga: '2026-10-20' })
     ])
     expect(rowNames(wrapper)).toEqual(['Proj 0.10.0'])
-    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Show archived')
+    expect(wrapper.findAll('input[type="checkbox"]').map(input => input.attributes('data-testid')))
+      .toEqual(['hide-released'])
   })
 
   it('hides archived releases until the archived toggle is on', async () => {
@@ -425,7 +445,7 @@ describe('ScheduleView release lifecycle and visibility', () => {
     expect(rowNames(wrapper)).toEqual(['Proj 0.2', 'Proj 0.1'])
   })
 
-  it('keeps archived releases out of the next-milestone banner when they are shown', async () => {
+  it('keeps archived releases out of the countdown cards when they are shown', async () => {
     const inDays = days => {
       const date = new Date()
       date.setDate(date.getDate() + days)
@@ -438,9 +458,9 @@ describe('ScheduleView release lifecycle and visibility', () => {
     await wrapper.find('input[type="checkbox"]').setValue(true)
 
     expect(rowNames(wrapper)).toEqual(['Proj 0.2', 'Proj 0.1'])
-    const banner = wrapper.find('div.mb-5.rounded-lg')
-    expect(banner.text()).toContain('Proj 0.2')
-    expect(banner.text()).not.toContain('Proj 0.1')
+    const cards = wrapper.findAll('[data-testid="milestone-countdown-card"]').map(card => card.text())
+    expect(cards.length).toBeGreaterThan(0)
+    expect(cards.every(text => text.includes('Proj 0.2'))).toBe(true)
   })
 
   it('omits the Code Freeze column when no listed release has a code freeze', async () => {
@@ -455,8 +475,9 @@ describe('ScheduleView release lifecycle and visibility', () => {
       makeProjectRelease('0.1', { ga: '2026-01-01' })
     ])
     expect(wrapper.find('thead').text()).not.toContain('Release Start')
-    expect(wrapper.findAll('thead th').map(th => th.text())).toEqual(['Release', 'Status', 'Code Freeze', 'Release Date'])
-    expect(wrapper.findAll('tbody tr').every(row => row.findAll('td').length === 4)).toBe(true)
+    expect(wrapper.findAll('thead th').map(th => th.text()))
+      .toEqual(['Release', 'Status', 'Planned schedule', 'Code Freeze', 'Release Date'])
+    expect(wrapper.findAll('tbody tr').every(row => row.findAll('td').length === 5)).toBe(true)
   })
 
   it('keeps the Release Start column, with blanks, when one release has a release start', async () => {
@@ -466,8 +487,8 @@ describe('ScheduleView release lifecycle and visibility', () => {
     ])
     expect(wrapper.find('thead').text()).toContain('Release Start')
     const rows = wrapper.findAll('tbody tr')
-    expect(rows[0].find('td:nth-child(3)').text()).toContain('Apr 1, 2026')
-    expect(rows[1].find('td:nth-child(3)').text()).toBe('—')
+    expect(rows[0].find('td:nth-child(4)').text()).toContain('Apr 1, 2026')
+    expect(rows[1].find('td:nth-child(4)').text()).toBe('—')
   })
 
   it('keeps the Code Freeze column when a release has one', async () => {
@@ -476,7 +497,7 @@ describe('ScheduleView release lifecycle and visibility', () => {
       makeProjectRelease('0.1', { ga: '2026-01-01' })
     ])
     expect(wrapper.find('thead').text()).toContain('Code Freeze')
-    expect(wrapper.findAll('thead th')).toHaveLength(4)
+    expect(wrapper.findAll('thead th')).toHaveLength(5)
   })
 
   it('shows Jira-released versions as confirmed', async () => {
@@ -599,5 +620,259 @@ describe('ScheduleView project switching', () => {
 
     expect(wrapper.text()).not.toContain('FC 1.0')
     expect(wrapper.text()).toContain('Loading schedule...')
+  })
+})
+
+describe('ScheduleView milestones, estimates and timeline', () => {
+  // Trimmed from the published OSAC and Flight Control registries; estimates as
+  // the collector publishes them for OSAC on 2026-12-02.
+  function osacRelease(name, opts = {}) {
+    return {
+      id: `osac-${name}`,
+      displayName: `OSAC ${name}`,
+      fixVersions: [name],
+      state: 'active',
+      lifecycle: opts.lifecycle,
+      lifecyclePolicy: 'date-derived',
+      sourceFields: { released: false },
+      milestones: opts.milestones || {},
+      estimatedMilestones: opts.estimates || {}
+    }
+  }
+  const estimate = (date, anchor, offsetDays) => ({
+    date, anchor, offsetDays, basis: `${anchor}${offsetDays > 0 ? '+' : ''}${offsetDays}d`
+  })
+  const OSAC = [
+    osacRelease('0.1', { lifecycle: 'released', milestones: { ga: '2026-06-30' } }),
+    osacRelease('0.5', { lifecycle: 'released', milestones: { ga: '2026-11-28', releaseStart: '2026-11-01' } }),
+    osacRelease('0.6', {
+      lifecycle: 'in-progress',
+      milestones: { ga: '2026-12-26', releaseStart: '2026-11-29' },
+      estimates: { planFreeze: estimate('2026-11-28', 'releaseStart', -1), codeFreeze: estimate('2026-12-19', 'ga', -7) }
+    }),
+    osacRelease('0.7', {
+      lifecycle: 'upcoming',
+      milestones: { ga: '2027-01-23', releaseStart: '2026-12-27' },
+      estimates: { planFreeze: estimate('2026-12-26', 'releaseStart', -1), codeFreeze: estimate('2027-01-16', 'ga', -7) }
+    }),
+    osacRelease('Backlog', { lifecycle: 'unscheduled' })
+  ]
+  function flightctlRelease(name, opts = {}) {
+    return {
+      id: `flightctl-${name}`,
+      displayName: `Flight Control ${name}`,
+      fixVersions: [name],
+      state: 'active',
+      lifecycle: null,
+      lifecyclePolicy: 'jira-released',
+      sourceFields: { released: opts.released === true },
+      milestones: opts.milestones || {}
+    }
+  }
+  const FLIGHTCTL = [
+    flightctlRelease('1.3.3', { milestones: { ga: '2026-12-02' } }),
+    flightctlRelease('1.3.3-rc1'),
+    flightctlRelease('1.4.1', { released: true, milestones: { ga: '2026-11-25' } }),
+    flightctlRelease('1.4.2'),
+    flightctlRelease('1.5.0', { milestones: { ga: '2027-01-20' } })
+  ]
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 2, 12))
+    vi.clearAllMocks()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    setDefaultProjectId('')
+  })
+
+  async function mountWith(releases) {
+    apiRequest.mockResolvedValue({ releases })
+    const wrapper = mount(ScheduleView, { attachTo: document.body })
+    await flushPromises()
+    return wrapper
+  }
+  const headers = wrapper => wrapper.findAll('thead th').map(th => th.text())
+  const row = (wrapper, id) => wrapper.find(`tbody tr[data-release-id="${id}"]`)
+  const cell = (wrapper, id, header) => row(wrapper, id).findAll('td')[headers(wrapper).indexOf(header)]
+  const timeline = wrapper => wrapper.findComponent({ name: 'ReleaseTimeline' })
+
+  it('shows estimated Plan Freeze and Code Freeze columns for a configured project, without Feature Freeze', async () => {
+    const wrapper = await mountWith(OSAC)
+    expect(headers(wrapper)).toEqual([
+      'Release', 'Status', 'Planned schedule', 'Release Start', 'Plan Freeze', 'Code Freeze', 'Release Date'
+    ])
+    const codeFreeze = cell(wrapper, 'osac-0.6', 'Code Freeze')
+    expect(codeFreeze.text()).toContain('Dec 19, 2026')
+    const marker = codeFreeze.find('[data-testid="estimated-marker"]')
+    expect(marker.text()).toBe('Est.')
+    expect(marker.classes()).toContain('border-dashed')
+    expect(marker.attributes('title')).toBe('Estimated: GA − 7d')
+    expect(cell(wrapper, 'osac-0.7', 'Plan Freeze').find('[data-testid="estimated-marker"]').attributes('title'))
+      .toBe('Estimated: Release Start − 1d')
+    expect(cell(wrapper, 'osac-0.6', 'Release Start').text()).not.toContain('Est.')
+    expect(cell(wrapper, 'osac-0.6', 'Release Date').text()).not.toContain('Est.')
+    expect(cell(wrapper, 'osac-0.5', 'Code Freeze').text()).toBe('—')
+    expect(cell(wrapper, 'osac-Backlog', 'Plan Freeze').text()).toBe('—')
+  })
+
+  it('counts down the nearest upcoming milestones across releases, marking estimates', async () => {
+    const wrapper = await mountWith(OSAC)
+    const cards = wrapper.findAll('[data-testid="milestone-countdown-card"]')
+    expect(cards.map(card => card.text())).toEqual([
+      '17daysOSAC 0.6Code Freeze · Dec 19, 2026Est.',
+      '24daysOSAC 0.7Plan Freeze · Dec 26, 2026Est.',
+      '24daysOSAC 0.6Release Date · Dec 26, 2026',
+      '25daysOSAC 0.7Release Start · Dec 27, 2026'
+    ])
+    expect(cards[0].classes()).toContain('border-dashed')
+    expect(cards[0].attributes('title')).toBe('Estimated: GA − 7d')
+  })
+
+  it('prefers a sourced milestone over an estimate for the same key', async () => {
+    const release = osacRelease('0.6', {
+      lifecycle: 'in-progress',
+      milestones: { ga: '2026-12-26', codeFreeze: '2026-12-15' },
+      estimates: { codeFreeze: estimate('2026-12-19', 'ga', -7) }
+    })
+    const wrapper = await mountWith([release])
+    const codeFreeze = cell(wrapper, 'osac-0.6', 'Code Freeze')
+    expect(codeFreeze.text()).toContain('Dec 15, 2026')
+    expect(codeFreeze.text()).not.toContain('Est.')
+    expect(wrapper.find('[data-testid="milestone-countdown-card"]').text()).toContain('Dec 15, 2026')
+    expect(wrapper.text()).not.toContain('Dec 19, 2026')
+  })
+
+  it('reads legacy planningFreeze only as Release Start, never as Plan Freeze', async () => {
+    const wrapper = await mountWith([
+      osacRelease('0.6', { lifecycle: 'in-progress', milestones: { ga: '2026-12-26', planningFreeze: '2026-11-29' } })
+    ])
+    expect(headers(wrapper)).not.toContain('Plan Freeze')
+    expect(cell(wrapper, 'osac-0.6', 'Release Start').text()).toContain('Nov 29, 2026')
+  })
+
+  it('gives an unconfigured jira-released project the full view with only its own milestones', async () => {
+    const wrapper = await mountWith(FLIGHTCTL)
+    expect(headers(wrapper)).toEqual(['Release', 'Status', 'Release Date'])
+    expect(wrapper.text()).not.toContain('Est.')
+    expect(wrapper.findAll('[data-testid="milestone-countdown-card"]').length).toBeGreaterThan(0)
+    expect(wrapper.find('[data-testid="version-filter"]').text()).toContain('1.5.0')
+    expect(timeline(wrapper).props('releases').map(r => r.id))
+      .toEqual(['flightctl-1.5.0', 'flightctl-1.4.2', 'flightctl-1.4.1', 'flightctl-1.3.3'])
+    expect(row(wrapper, 'flightctl-1.4.1').classes()).toContain('opacity-75')
+    // A past date never implies Released under jira-released.
+    expect(row(wrapper, 'flightctl-1.3.3').classes()).not.toContain('opacity-75')
+  })
+
+  it('hides released releases only on request, from both the table and the timeline', async () => {
+    const wrapper = await mountWith(FLIGHTCTL)
+    const hideReleased = wrapper.find('[data-testid="hide-released"]')
+    expect(hideReleased.element.checked).toBe(false)
+    expect(timeline(wrapper).props('hidePast')).toBe(false)
+
+    await hideReleased.setValue(true)
+    expect(row(wrapper, 'flightctl-1.4.1').exists()).toBe(false)
+    expect(row(wrapper, 'flightctl-1.3.3').exists()).toBe(true)
+    expect(timeline(wrapper).props('hidePast')).toBe(true)
+    expect(timeline(wrapper).props('releases').map(r => r.id)).not.toContain('flightctl-1.4.1')
+  })
+
+  it('filters table and timeline by version pills labelled from fixVersions', async () => {
+    const wrapper = await mountWith(OSAC)
+    const pills = wrapper.find('[data-testid="version-filter"]').findAll('button')
+    expect(pills.map(b => b.text())).toEqual(['0.7', '0.6', '0.5', '0.1', 'Backlog'])
+
+    await wrapper.find('[data-testid="hide-released"]').setValue(true)
+    await pills.find(b => b.text() === '0.5').trigger('click')
+    expect(wrapper.find('[data-testid="hide-released"]').element.checked).toBe(false)
+    expect(wrapper.findAll('tbody tr').map(tr => tr.attributes('data-release-id'))).toEqual(['osac-0.5'])
+    expect(timeline(wrapper).props('releases').map(r => r.id)).toEqual(['osac-0.5'])
+    expect(timeline(wrapper).props('focusReleaseIds')).toEqual(['osac-0.5'])
+  })
+
+  it('shows a neutral planned schedule built from the milestones each release has', async () => {
+    const wrapper = await mountWith(OSAC)
+    expect(wrapper.find('thead th[title]').attributes('title')).toBe('Based on scheduled dates, not engineering progress')
+    const dots = cell(wrapper, 'osac-0.6', 'Planned schedule').findAll('[data-testid="planned-schedule-dot"]')
+    expect(dots.map(d => [d.attributes('data-state'), d.attributes('data-basis')])).toEqual([
+      ['passed', 'estimated'],
+      ['passed', 'sourced'],
+      ['next', 'estimated'],
+      ['upcoming', 'sourced']
+    ])
+    expect(dots[0].classes()).toContain('border-dashed')
+    expect(dots[1].classes()).toContain('bg-gray-500')
+    expect(dots[2].attributes('title')).toContain('Estimated: GA − 7d')
+    expect(cell(wrapper, 'osac-0.6', 'Planned schedule').text()).toContain('Next: Code Freeze')
+    expect(cell(wrapper, 'osac-0.6', 'Planned schedule').text()).toContain('Est.')
+    expect(cell(wrapper, 'osac-0.1', 'Planned schedule').text()).toBe('—')
+    const plannedCells = wrapper.findAll('tbody tr').map(tr => tr.findAll('td')[2].html()).join('')
+    expect(plannedCells).not.toMatch(/green|✓/)
+  })
+
+  it('draws progress from the previous milestone, dashed for estimates', async () => {
+    const wrapper = await mountWith(OSAC)
+    const codeFreezeProgress = cell(wrapper, 'osac-0.6', 'Code Freeze').find('[data-testid="milestone-progress"]')
+    expect(codeFreezeProgress.classes()).toContain('border-dashed')
+    expect(codeFreezeProgress.find('div').attributes('style')).toContain('width: 15%')
+    const gaProgress = cell(wrapper, 'osac-0.6', 'Release Date').find('[data-testid="milestone-progress"]')
+    expect(gaProgress.classes()).not.toContain('border-dashed')
+    expect(cell(wrapper, 'osac-0.5', 'Release Date').find('[data-testid="milestone-progress"]').exists()).toBe(false)
+  })
+
+  it('highlights and scrolls to the release selected in the timeline, and clears it', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const wrapper = await mountWith(OSAC)
+
+    timeline(wrapper).vm.$emit('select-release', 'osac-0.7')
+    await flushPromises()
+    expect(row(wrapper, 'osac-0.7').attributes('data-selected')).toBe('true')
+    expect(row(wrapper, 'osac-0.7').attributes('aria-selected')).toBe('true')
+    expect(row(wrapper, 'osac-0.7').classes()).toContain('ring-2')
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('tbody tr[data-selected]')).toHaveLength(1)
+
+    timeline(wrapper).vm.$emit('select-release', 'osac-0.7')
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr[data-selected]')).toHaveLength(0)
+
+    timeline(wrapper).vm.$emit('select-release', 'osac-0.6')
+    await flushPromises()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr[data-selected]')).toHaveLength(0)
+
+    timeline(wrapper).vm.$emit('select-release', 'osac-0.5')
+    await flushPromises()
+    await wrapper.find('[data-testid="hide-released"]').setValue(true)
+    await wrapper.find('[data-testid="hide-released"]').setValue(false)
+    expect(wrapper.findAll('tbody tr[data-selected]')).toHaveLength(0)
+    delete Element.prototype.scrollIntoView
+  })
+
+  it('never carries estimates or selection across a project switch', async () => {
+    apiRequest.mockImplementation(url => Promise.resolve({
+      releases: url.includes('projectId=flightctl') ? FLIGHTCTL : OSAC
+    }))
+    setDefaultProjectId('osac')
+    const wrapper = mount(ScheduleView)
+    await flushPromises()
+    timeline(wrapper).vm.$emit('select-release', 'osac-0.6')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Est.')
+
+    setDefaultProjectId('flightctl')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Est.')
+    expect(wrapper.text()).not.toContain('OSAC')
+    expect(wrapper.findAll('tbody tr[data-selected]')).toHaveLength(0)
+    expect(timeline(wrapper).props('releases').every(r => r.id.startsWith('flightctl-'))).toBe(true)
+
+    setDefaultProjectId('osac')
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr[data-selected]')).toHaveLength(0)
+    expect(wrapper.text()).toContain('Est.')
   })
 })
