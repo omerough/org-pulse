@@ -35,6 +35,10 @@
           "ea1": "2026-06-15",
           "ga": "2026-07-01"
         },
+        "estimatedMilestones": {
+          "planFreeze": { "date": "2026-04-14", "basis": "releaseStart-1d", "anchor": "releaseStart", "offsetDays": -1 },
+          "codeFreeze": { "date": "2026-06-24", "basis": "ga-7d", "anchor": "ga", "offsetDays": -7 }
+        },
         "state": "active",
         "source": "product-pages",
         "createdAt": "2026-05-01T00:00:00Z",
@@ -54,6 +58,10 @@
           "codeFreeze": "2026-08-01",
           "ga": "2026-09-01"
         },
+        "estimatedMilestones": {
+          "planFreeze": { "date": "2026-06-14", "basis": "releaseStart-1d", "anchor": "releaseStart", "offsetDays": -1 },
+          "codeFreeze": { "date": "2026-08-25", "basis": "ga-7d", "anchor": "ga", "offsetDays": -7 }
+        },
         "state": "active",
         "source": "product-pages",
         "createdAt": "2026-05-01T00:00:00Z",
@@ -70,6 +78,7 @@
         "milestones": {
           "ga": "2026-04-15"
         },
+        "estimatedMilestones": {},
         "state": "archived",
         "source": "manual",
         "createdAt": "2026-03-01T00:00:00Z",

@@ -119,6 +119,40 @@ test.describe('Releases Module @releases', () => {
     expect(page.errors).toHaveLength(0);
   });
 
+  test('Schedule shows the timeline and estimated milestones for OSAC', async ({ page }) => {
+    await page.goto('/#/releases/schedule?projectId=osac');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByTestId('release-timeline')).toBeVisible();
+    await expect(page.getByTestId('timeline-svg')).toHaveCount(1);
+    await expect(page.getByTestId('milestone-countdown-card').first()).toBeVisible();
+    const headers = page.locator('thead th');
+    await expect(headers.filter({ hasText: 'Plan Freeze' })).toHaveCount(1);
+    await expect(headers.filter({ hasText: 'Code Freeze' })).toHaveCount(1);
+    await expect(headers.filter({ hasText: 'Feature Freeze' })).toHaveCount(0);
+    const release = page.locator('tbody tr[data-release-id="rhoai-2.15"]');
+    await expect(release.getByTestId('estimated-marker').first()).toHaveAttribute('title', 'Estimated: Release Start − 1d');
+    // The sourced code freeze wins over the published estimate.
+    await expect(release).toContainText('Aug 1, 2026');
+    await expect(release).not.toContainText('Aug 25, 2026');
+    expect(page.errors).toHaveLength(0);
+  });
+
+  test('Schedule gives Flight Control the enriched view without estimates', async ({ page }) => {
+    await page.goto('/#/releases/schedule?projectId=flightctl');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByTestId('release-timeline')).toBeVisible();
+    await expect(page.getByTestId('milestone-countdown-card').first()).toBeVisible();
+    await expect(page.getByTestId('hide-released')).toBeVisible();
+    await expect(page.locator('thead th')).toHaveText(['Release', 'Status', 'Release Date']);
+    await expect(page.getByTestId('estimated-marker')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('Est.');
+    expect(page.errors).toHaveLength(0);
+  });
+
 });
 
 /**

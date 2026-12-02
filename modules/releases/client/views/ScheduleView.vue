@@ -46,37 +46,7 @@
     </div>
 
     <template v-else>
-      <!-- Next milestone banner -->
-      <div
-        v-if="globalNextMilestone"
-        class="mb-5 rounded-lg border px-4 py-3 flex items-center justify-between"
-        :class="globalNextMilestone.days <= 7
-          ? 'border-blue-200 dark:border-blue-700/50 bg-blue-50/80 dark:bg-blue-900/20'
-          : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50'"
-      >
-        <div class="flex items-center gap-3">
-          <span
-            class="inline-flex h-2.5 w-2.5 rounded-full shrink-0"
-            :class="globalNextMilestone.days <= 7
-              ? 'bg-blue-500 animate-pulse'
-              : 'bg-gray-400 dark:bg-gray-500'"
-          ></span>
-          <span class="text-sm text-gray-900 dark:text-gray-100">
-            <span class="font-medium">{{ globalNextMilestone.releaseName }}</span>
-            <span class="text-gray-500 dark:text-gray-400"> · {{ globalNextMilestone.label }}</span>
-          </span>
-        </div>
-        <span
-          class="text-sm font-semibold tabular-nums"
-          :class="globalNextMilestone.days <= 7
-            ? 'text-blue-600 dark:text-blue-400'
-            : 'text-gray-600 dark:text-gray-300'"
-        >
-          {{ globalNextMilestone.days === 0 ? 'Today' : globalNextMilestone.days + 'd' }}
-        </span>
-      </div>
-
-      <div v-if="products.length > 1 || archivedCount" class="flex flex-wrap items-center gap-2 mb-5">
+      <div class="flex flex-wrap items-center gap-2 mb-3">
         <!-- Product filter -->
         <template v-if="products.length > 1">
           <button
@@ -96,13 +66,87 @@
               : 'bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:border-primary-300 dark:hover:border-primary-600'"
           >{{ p }}</button>
         </template>
-        <label
-          v-if="archivedCount"
-          class="ml-auto inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer"
+        <div class="ml-auto flex items-center gap-4">
+          <label
+            v-if="archivedCount"
+            class="inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer"
+          >
+            <input v-model="showArchived" type="checkbox" class="rounded border-gray-300 dark:border-gray-600" />
+            Show archived ({{ archivedCount }})
+          </label>
+          <label class="inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer">
+            <input
+              v-model="hideReleased"
+              type="checkbox"
+              data-testid="hide-released"
+              class="rounded border-gray-300 dark:border-gray-600"
+            />
+            Hide released
+          </label>
+        </div>
+      </div>
+
+      <!-- Version filter -->
+      <div v-if="versionOptions.length > 1" class="flex flex-wrap items-center gap-1.5 mb-5" data-testid="version-filter">
+        <button
+          v-for="v in versionOptions"
+          :key="v"
+          @click="toggleVersion(v)"
+          class="px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors border"
+          :class="activeVersions.includes(v)
+            ? 'bg-gray-900 dark:bg-gray-100 text-white dark:text-gray-900 border-gray-900 dark:border-gray-100'
+            : 'bg-white dark:bg-gray-800 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-600 hover:border-gray-400 dark:hover:border-gray-500'"
+          :aria-pressed="activeVersions.includes(v)"
+        >{{ v }}</button>
+        <button
+          v-if="activeVersions.length"
+          @click="selectedVersions = []"
+          class="px-2.5 py-0.5 rounded-full text-[11px] font-medium text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
+        >Clear</button>
+      </div>
+
+      <!-- Milestone countdown cards -->
+      <div v-if="milestoneCards.length" class="flex gap-4 mb-6 flex-wrap">
+        <div
+          v-for="card in milestoneCards"
+          :key="card.releaseId + '-' + card.key"
+          data-testid="milestone-countdown-card"
+          class="flex-1 min-w-[140px] bg-white dark:bg-gray-800 border rounded-lg text-center py-5 px-4"
+          :class="[
+            card.estimated ? 'border-dashed' : '',
+            card.na || card.past
+              ? 'border-gray-200 dark:border-gray-700 opacity-75'
+              : card.days <= 7
+                ? 'border-blue-300 dark:border-blue-600'
+                : 'border-gray-200 dark:border-gray-700'
+          ]"
+          :title="card.rule"
         >
-          <input v-model="showArchived" type="checkbox" class="rounded border-gray-300 dark:border-gray-600" />
-          Show archived ({{ archivedCount }})
-        </label>
+          <div
+            class="text-[42px] font-bold leading-none tabular-nums"
+            :class="card.na || card.past
+              ? 'text-gray-400 dark:text-gray-500'
+              : card.days <= 7
+                ? 'text-blue-600 dark:text-blue-400'
+                : 'text-gray-900 dark:text-gray-100'"
+          >
+            {{ card.na ? 'N/A' : card.past ? Math.abs(card.days) : (card.days === 0 ? 'Today' : card.days) }}
+          </div>
+          <div
+            v-if="!card.na && (card.past || card.days !== 0)"
+            class="text-[11px] font-medium uppercase tracking-wider mt-1 text-gray-400 dark:text-gray-500"
+          >{{ card.past ? 'days ago' : 'days' }}</div>
+          <div class="text-[13px] font-semibold text-gray-700 dark:text-gray-300 mt-2">{{ card.releaseName }}</div>
+          <div class="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+            {{ card.label }}<template v-if="card.date"> · {{ formatShort(card.date) }}</template>
+            <span
+              v-if="card.estimated"
+              data-testid="estimated-marker"
+              :class="EST_MARKER_CLASS"
+              :title="card.rule"
+            >Est.</span>
+          </div>
+        </div>
       </div>
 
       <div
@@ -111,6 +155,14 @@
       >
         No releases to show. Archived versions and release candidates are hidden.
       </div>
+
+      <ReleaseTimeline
+        v-if="allSortedReleases.length"
+        :key="projectId"
+        :releases="allSortedReleases"
+        :focus-release-ids="focusReleaseIds"
+        @select-release="toggleSelectedRelease"
+      />
 
       <p
         v-if="hasInferredStatus"
@@ -129,17 +181,30 @@
               <tr class="border-b border-gray-200 dark:border-gray-700 bg-gray-50/80 dark:bg-gray-800/50">
                 <th class="px-4 py-2.5 text-left text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Release</th>
                 <th class="px-4 py-2.5 text-left text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Status</th>
-                <th v-if="hasReleaseStart" class="px-4 py-2.5 text-left text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Release Start</th>
-                <th v-if="hasCodeFreeze" class="px-4 py-2.5 text-left text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Code Freeze</th>
-                <th class="px-4 py-2.5 text-left text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Release Date</th>
+                <th
+                  v-if="hasPlannedSchedule"
+                  class="px-4 py-2.5 text-left text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider"
+                  :title="PLANNED_SCHEDULE_NOTE"
+                >Planned schedule</th>
+                <th
+                  v-for="column in milestoneColumns"
+                  :key="column.key"
+                  class="px-4 py-2.5 text-left text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider"
+                >{{ column.label }}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref="tableBody">
               <tr
                 v-for="r in allSortedReleases"
                 :key="r.id"
+                :data-release-id="r.id"
+                :data-selected="r.id === selectedReleaseId ? 'true' : undefined"
+                :aria-selected="r.id === selectedReleaseId ? 'true' : undefined"
                 class="border-b border-gray-100 dark:border-gray-800 last:border-0 transition-colors"
-                :class="isReleased(r) ? 'opacity-75' : nextMilestoneUrgencyRow(r)"
+                :class="[
+                  isReleased(r) ? 'opacity-75' : nextMilestoneUrgencyRow(r),
+                  r.id === selectedReleaseId ? 'ring-2 ring-inset ring-primary-400 dark:ring-primary-500 bg-primary-50/60 dark:bg-primary-900/20' : ''
+                ]"
               >
                 <td class="px-4 py-3">
                   <a
@@ -161,14 +226,15 @@
                   >{{ statusBadge(r).text }}</span>
                   <span v-else class="text-gray-300 dark:text-gray-600">—</span>
                 </td>
-                <td v-if="hasReleaseStart" class="px-4 py-3">
-                  <MilestoneCell :date="getReleaseStartDate(r)" :muted="isReleased(r)" />
+                <td v-if="hasPlannedSchedule" class="px-4 py-3">
+                  <PlannedSchedule :release="r" />
                 </td>
-                <td v-if="hasCodeFreeze" class="px-4 py-3">
-                  <MilestoneCell :date="r.milestones?.codeFreeze" :muted="isReleased(r)" />
-                </td>
-                <td class="px-4 py-3">
-                  <MilestoneCell :date="r.milestones?.ga" :muted="isReleased(r)" />
+                <td v-for="column in milestoneColumns" :key="column.key" class="px-4 py-3">
+                  <MilestoneCell
+                    :milestone="resolveMilestone(r, column.key)"
+                    :prev-date="previousMilestoneDate(r, column.key)"
+                    :muted="isReleased(r)"
+                  />
                 </td>
               </tr>
             </tbody>
@@ -180,24 +246,44 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch, h } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick, h } from 'vue'
 import { apiRequest } from '@shared/client/services/api.js'
 import { useProjectId, projectQuery } from '@shared/client/composables/useProjectId.js'
+import ReleaseTimeline from '../components/ReleaseTimeline.vue'
 import {
+  MILESTONE_DEFINITIONS,
   STATUS_LABELS,
+  chronologicalMilestones,
   compareReleasesNewestFirst,
+  daysFromNow,
+  formatShort,
   isReleaseCandidate,
+  milestoneProgress,
   releaseJiraUrl,
-  releaseStatus
+  releaseProduct,
+  releaseStatus,
+  resolveMilestone,
+  resolveMilestones,
+  versionName
 } from '../utils/releaseSchedule.js'
+
+const PLANNED_SCHEDULE_NOTE = 'Based on scheduled dates, not engineering progress'
+const EST_MARKER_CLASS =
+  'ml-1 inline-flex items-center px-1 rounded border border-dashed border-gray-400 dark:border-gray-500 text-[10px] font-medium text-gray-500 dark:text-gray-400'
 
 // ── Data ──
 
+const projectId = useProjectId()
 const releases = ref([])
 const loading = ref(true)
 const error = ref(null)
 const selectedProduct = ref(null)
 const showArchived = ref(false)
+const hideReleased = ref(false)
+const selectedVersions = ref([])
+const focusReleaseIds = ref([])
+const selectedReleaseId = ref(null)
+const tableBody = ref(null)
 
 // Only the latest request may publish results, and `releases` always belong to
 // `releasesProjectId`, so a slow response never shows another project's data.
@@ -206,15 +292,18 @@ let releasesProjectId = null
 
 async function fetchRegistry() {
   const requestId = ++latestRequestId
-  const projectId = useProjectId().value
-  if (projectId !== releasesProjectId) {
+  const requestProjectId = projectId.value
+  if (requestProjectId !== releasesProjectId) {
     releases.value = []
-    releasesProjectId = projectId
+    selectedVersions.value = []
+    focusReleaseIds.value = []
+    selectedReleaseId.value = null
+    releasesProjectId = requestProjectId
   }
   loading.value = true
   error.value = null
   try {
-    const data = await apiRequest(`/modules/releases/registry${projectQuery(projectId)}`)
+    const data = await apiRequest(`/modules/releases/registry${projectQuery(requestProjectId)}`)
     if (requestId !== latestRequestId) return
     releases.value = data.releases || []
   } catch (e) {
@@ -226,78 +315,36 @@ async function fetchRegistry() {
   }
 }
 
-onMounted(fetchRegistry)
+function onKeydown(event) {
+  if (event.key === 'Escape' && selectedReleaseId.value) selectedReleaseId.value = null
+}
+
+onMounted(() => {
+  fetchRegistry()
+  document.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
 // Re-fetch when the project context changes
-watch(useProjectId(), () => fetchRegistry())
+watch(projectId, () => fetchRegistry())
 
 // ── Helpers ──
 
-function parseDate(val) {
-  if (!val) return null
-  // Bare YYYY-MM-DD registry milestones must land on that calendar day locally;
-  // new Date('YYYY-MM-DD') parses as UTC midnight, which renders a day early
-  // west of UTC.
-  const bareDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(val)
-  if (bareDate) {
-    const [, year, month, day] = bareDate
-    return new Date(Number(year), Number(month) - 1, Number(day))
-  }
-  const d = new Date(val)
-  return isNaN(d.getTime()) ? null : d
-}
-
-function todayMidnight() {
-  const d = new Date()
-  d.setHours(0, 0, 0, 0)
-  return d
-}
-
-function daysFromNow(dateStr) {
-  const d = parseDate(dateStr)
-  if (!d) return null
-  const today = todayMidnight()
-  d.setHours(0, 0, 0, 0)
-  return Math.ceil((d.getTime() - today.getTime()) / 86400000)
-}
-
-function formatShort(dateStr) {
-  const d = parseDate(dateStr)
-  if (!d) return '—'
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-function getProduct(release) {
-  if (release.productPagesShortname) return release.productPagesShortname
-  const match = release.id.match(/^([a-z]+)-/)
-  return match ? match[1] : release.id
-}
-
-function getGaDate(release) {
-  return release.milestones?.ga || null
-}
-
-// releaseStart is the current contract; planningFreeze is the deployed-but-deprecated
-// Registry field name it replaces. Fall back until org-pulse-data's CP5 migration lands.
-function getReleaseStartDate(release) {
-  const ms = release.milestones || {}
-  return ms.releaseStart || ms.planningFreeze || null
-}
-
 function nextMilestone(release) {
-  const ms = release.milestones || {}
-  const milestones = [
-    { key: 'releaseStart', label: 'Release Start', date: getReleaseStartDate(release) },
-    { key: 'codeFreeze', label: 'Code Freeze', date: ms.codeFreeze },
-    { key: 'ga', label: 'Release Date', date: ms.ga }
-  ]
+  const milestones = chronologicalMilestones(release)
   for (let i = 0; i < milestones.length; i++) {
     const days = daysFromNow(milestones[i].date)
-    if (days !== null && days >= 0) {
-      return { label: milestones[i].label, type: milestones[i].key, days }
-    }
+    if (days !== null && days >= 0) return { ...milestones[i], days }
   }
   return null
+}
+
+// Nearest strictly earlier date: a same-day predecessor would make a zero-length interval.
+function previousMilestoneDate(release, key) {
+  const milestones = chronologicalMilestones(release)
+  const current = milestones.find(m => m.key === key)
+  const earlier = current ? milestones.filter(m => m.date < current.date) : []
+  return earlier.length ? earlier[earlier.length - 1].date : null
 }
 
 // ── Computed ──
@@ -311,29 +358,52 @@ const listedReleases = computed(() =>
   showArchived.value ? scheduledReleases.value : scheduledReleases.value.filter(r => r.state !== 'archived')
 )
 
-const products = computed(() => {
-  const set = {}
-  for (let i = 0; i < listedReleases.value.length; i++) {
-    set[getProduct(listedReleases.value[i])] = true
-  }
-  return Object.keys(set).sort()
-})
+const products = computed(() => [...new Set(listedReleases.value.map(releaseProduct))].sort())
 
 const activeProduct = computed(() => (products.value.includes(selectedProduct.value) ? selectedProduct.value : null))
 
-const allSortedReleases = computed(() => {
-  const filtered = activeProduct.value
-    ? listedReleases.value.filter(r => getProduct(r) === activeProduct.value)
+const productReleases = computed(() =>
+  activeProduct.value
+    ? listedReleases.value.filter(r => releaseProduct(r) === activeProduct.value)
     : listedReleases.value
+)
+
+const versionOptions = computed(() =>
+  [...new Set(productReleases.value.slice().sort(compareReleasesNewestFirst).map(versionName))]
+)
+
+const activeVersions = computed(() => selectedVersions.value.filter(v => versionOptions.value.includes(v)))
+
+function toggleVersion(version) {
+  if (activeVersions.value.includes(version)) {
+    selectedVersions.value = activeVersions.value.filter(v => v !== version)
+    focusReleaseIds.value = []
+    return
+  }
+  const matching = productReleases.value.filter(r => versionName(r) === version)
+  // Selecting a released version must make it visible rather than filter it out.
+  if (hideReleased.value && matching.some(isReleased)) hideReleased.value = false
+  selectedVersions.value = activeVersions.value.concat(version)
+  focusReleaseIds.value = matching.map(r => r.id)
+}
+
+const allSortedReleases = computed(() => {
+  let filtered = productReleases.value
+  if (activeVersions.value.length) filtered = filtered.filter(r => activeVersions.value.includes(versionName(r)))
+  if (hideReleased.value) filtered = filtered.filter(r => !isReleased(r))
   return filtered.slice().sort((a, b) =>
-    getProduct(a).localeCompare(getProduct(b)) || compareReleasesNewestFirst(a, b)
+    releaseProduct(a).localeCompare(releaseProduct(b)) || compareReleasesNewestFirst(a, b)
   )
 })
 
-const hasCodeFreeze = computed(() => allSortedReleases.value.some(r => r.milestones?.codeFreeze))
+// A milestone column is shown only when a listed release resolves it; Release Date always shows.
+const milestoneColumns = computed(() =>
+  MILESTONE_DEFINITIONS.filter(d =>
+    d.key === 'ga' || allSortedReleases.value.some(r => resolveMilestone(r, d.key))
+  )
+)
 
-// Mirrors the cell's own value (including the planningFreeze alias); nothing is derived.
-const hasReleaseStart = computed(() => allSortedReleases.value.some(r => getReleaseStartDate(r)))
+const hasPlannedSchedule = computed(() => allSortedReleases.value.some(r => resolveMilestones(r).length >= 2))
 
 const hasInferredStatus = computed(() =>
   allSortedReleases.value.some(r => {
@@ -342,26 +412,67 @@ const hasInferredStatus = computed(() =>
   })
 )
 
+function milestoneCard(release, milestone, days) {
+  return {
+    releaseId: release.id,
+    releaseName: release.displayName || release.id,
+    key: milestone.key,
+    label: milestone.label,
+    date: milestone.date,
+    estimated: milestone.basis === 'estimated',
+    rule: milestone.rule,
+    days,
+    past: days < 0
+  }
+}
+
 // Archived rows shown via the toggle are history, not upcoming work.
-const globalNextMilestone = computed(() => {
-  let best = null
-  for (let i = 0; i < allSortedReleases.value.length; i++) {
-    const r = allSortedReleases.value[i]
-    if (r.state === 'archived') continue
-    const nm = nextMilestone(r)
-    if (nm && (best === null || nm.days < best.days)) {
-      best = { releaseName: r.displayName || r.id, label: nm.label, type: nm.type, days: nm.days }
+const milestoneCards = computed(() => {
+  const current = allSortedReleases.value.filter(r => r.state !== 'archived')
+  const upcoming = []
+  const past = []
+  for (const release of current) {
+    const released = isReleased(release)
+    for (const milestone of resolveMilestones(release)) {
+      const days = daysFromNow(milestone.date)
+      if (days === null) continue
+      if (days >= 0 && !released) upcoming.push(milestoneCard(release, milestone, days))
+      else if (days < 0) past.push(milestoneCard(release, milestone, days))
     }
   }
-  return best
+  if (upcoming.length) return upcoming.sort((a, b) => a.days - b.days).slice(0, 4)
+  if (past.length) return past.sort((a, b) => b.days - a.days).slice(0, 4)
+  return current.slice(0, 4).map(release => ({
+    releaseId: release.id,
+    releaseName: release.displayName || release.id,
+    key: 'ga',
+    label: 'Release Date',
+    date: null,
+    days: null,
+    na: true
+  }))
+})
+
+// ── Selection (timeline → table) ──
+
+function toggleSelectedRelease(releaseId) {
+  selectedReleaseId.value = selectedReleaseId.value === releaseId ? null : releaseId
+  if (!selectedReleaseId.value) return
+  nextTick(() => {
+    const rows = tableBody.value ? Array.from(tableBody.value.rows) : []
+    const row = rows.find(tr => tr.dataset.releaseId === selectedReleaseId.value)
+    if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  })
+}
+
+watch(allSortedReleases, list => {
+  if (selectedReleaseId.value && !list.some(r => r.id === selectedReleaseId.value)) selectedReleaseId.value = null
 })
 
 function isReleased(release) {
   const status = releaseStatus(release)
   if (status) return status.key === 'released'
-  const ga = getGaDate(release)
-  if (!ga) return false
-  const days = daysFromNow(ga)
+  const days = daysFromNow(release.milestones?.ga)
   return days !== null && days < 0
 }
 
@@ -393,20 +504,79 @@ function nextMilestoneUrgencyRow(release) {
   return ''
 }
 
+function estimatedMarker(milestone) {
+  return h('span', { class: EST_MARKER_CLASS, title: milestone.rule, 'data-testid': 'estimated-marker' }, 'Est.')
+}
+
 // ── Inline sub-components ──
+
+/**
+ * Dots for the milestones a release actually has, in date order. Passed dates
+ * are neutral (never "completed"): only the Status badge reports release state.
+ */
+const PlannedSchedule = {
+  props: { release: { type: Object, required: true } },
+  setup(props) {
+    return () => {
+      const milestones = chronologicalMilestones(props.release)
+      if (milestones.length < 2) return h('span', { class: 'text-gray-300 dark:text-gray-600' }, '—')
+      const nextIndex = milestones.findIndex(m => {
+        const days = daysFromNow(m.date)
+        return days !== null && days >= 0
+      })
+      const nodes = []
+      milestones.forEach((m, i) => {
+        if (i > 0) nodes.push(h('div', { class: 'flex-1 h-px min-w-[8px] bg-gray-300 dark:bg-gray-600' }))
+        const estimated = m.basis === 'estimated'
+        const state = i === nextIndex ? 'next' : nextIndex === -1 || i < nextIndex ? 'passed' : 'upcoming'
+        let dotClass = 'w-2.5 h-2.5 rounded-full shrink-0 '
+        if (state === 'next') {
+          dotClass += estimated
+            ? 'border-2 border-dashed border-blue-500 dark:border-blue-400 ring-2 ring-blue-200 dark:ring-blue-800'
+            : 'bg-blue-500 dark:bg-blue-400 ring-2 ring-blue-200 dark:ring-blue-800'
+        } else if (state === 'passed') {
+          dotClass += estimated
+            ? 'border border-dashed border-gray-500 dark:border-gray-400'
+            : 'bg-gray-500 dark:bg-gray-400'
+        } else {
+          dotClass += estimated
+            ? 'border border-dashed border-gray-400 dark:border-gray-500'
+            : 'border border-gray-400 dark:border-gray-500 bg-white dark:bg-gray-800'
+        }
+        const title = [`${m.label}${estimated ? ' (Est.)' : ''} · ${formatShort(m.date)}`, m.rule].filter(Boolean).join('\n')
+        nodes.push(h('div', {
+          class: dotClass,
+          title,
+          'data-testid': 'planned-schedule-dot',
+          'data-state': state,
+          'data-basis': m.basis
+        }))
+      })
+      const next = nextIndex === -1 ? null : milestones[nextIndex]
+      return h('div', { class: 'flex flex-col gap-1 min-w-[120px]', title: PLANNED_SCHEDULE_NOTE }, [
+        h('div', { class: 'flex items-center' }, nodes),
+        h('span', { class: 'text-[10px] text-gray-500 dark:text-gray-400' }, next
+          ? [`Next: ${next.label}`, next.basis === 'estimated' ? estimatedMarker(next) : null]
+          : 'All scheduled dates passed')
+      ])
+    }
+  }
+}
 
 const MilestoneCell = {
   props: {
-    date: { type: String, default: null },
+    milestone: { type: Object, default: null },
+    prevDate: { type: String, default: null },
     muted: { type: Boolean, default: false }
   },
   setup(props) {
     return () => {
-      if (!props.date) {
+      const milestone = props.milestone
+      if (!milestone) {
         return h('span', { class: 'text-gray-300 dark:text-gray-600' }, '—')
       }
-      const days = daysFromNow(props.date)
-      const dateLabel = formatShort(props.date)
+      const estimated = milestone.basis === 'estimated'
+      const days = daysFromNow(milestone.date)
 
       const dateClass = props.muted
         ? 'text-gray-600 dark:text-gray-300'
@@ -437,9 +607,34 @@ const MilestoneCell = {
         countdownEl = h('span', { class: countdownClass }, countdownText)
       }
 
-      return h('div', { class: 'flex flex-col' }, [
-        h('span', { class: 'text-sm tabular-nums ' + dateClass }, dateLabel),
-        countdownEl
+      // Progress from the previous resolved milestone; shown only while this one is ahead.
+      let progressEl = null
+      const pct = !props.muted && days !== null && days > 0 && props.prevDate
+        ? milestoneProgress(milestone.date, props.prevDate)
+        : null
+      if (pct !== null) {
+        progressEl = h('div', {
+          class: 'h-1 rounded-full overflow-hidden mt-1 ' + (estimated
+            ? 'border border-dashed border-gray-300 dark:border-gray-600'
+            : 'bg-gray-200 dark:bg-gray-700'),
+          'data-testid': 'milestone-progress'
+        }, [
+          h('div', {
+            class: 'h-full rounded-full ' + (estimated
+              ? 'bg-gray-300 dark:bg-gray-600'
+              : days <= 7 ? 'bg-blue-400 dark:bg-blue-500' : 'bg-gray-400 dark:bg-gray-500'),
+            style: { width: pct + '%' }
+          })
+        ])
+      }
+
+      return h('div', { class: 'flex flex-col', title: milestone.rule }, [
+        h('span', { class: 'text-sm tabular-nums ' + dateClass }, [
+          formatShort(milestone.date),
+          estimated ? estimatedMarker(milestone) : null
+        ]),
+        countdownEl,
+        progressEl
       ])
     }
   }

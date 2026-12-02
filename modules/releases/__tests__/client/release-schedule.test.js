@@ -1,9 +1,14 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest'
 import {
+  chronologicalMilestones,
   compareReleasesNewestFirst,
+  daysFromNow,
   isReleaseCandidate,
+  milestoneProgress,
   releaseJiraUrl,
-  releaseStatus
+  releaseStatus,
+  resolveMilestone,
+  resolveMilestones
 } from '../../client/utils/releaseSchedule.js'
 
 const release = (name, ga) => ({ id: `p-${name}`, fixVersions: [name], milestones: ga ? { ga } : {} })
@@ -92,5 +97,134 @@ describe('releaseJiraUrl', () => {
     expect(releaseJiraUrl({ jiraUrl: 'not a url' })).toBeNull()
     expect(releaseJiraUrl({ jiraUrl: 'javascript:alert(1)' })).toBeNull()
     expect(releaseJiraUrl({ jiraUrl: 'http://redhat.atlassian.net/projects/EDM/versions/1' })).toBeNull()
+  })
+})
+
+describe('resolveMilestone', () => {
+  const codeFreezeEstimate = { date: '2026-12-19', basis: 'ga-7d', anchor: 'ga', offsetDays: -7 }
+
+  it('uses the estimate only when no sourced value exists', () => {
+    const estimated = { milestones: { ga: '2026-12-26' }, estimatedMilestones: { codeFreeze: codeFreezeEstimate } }
+    expect(resolveMilestone(estimated, 'codeFreeze')).toEqual({
+      key: 'codeFreeze', label: 'Code Freeze', date: '2026-12-19', basis: 'estimated', rule: 'Estimated: GA − 7d'
+    })
+    const sourced = { ...estimated, milestones: { ga: '2026-12-26', codeFreeze: '2026-12-15' } }
+    expect(resolveMilestone(sourced, 'codeFreeze')).toEqual({
+      key: 'codeFreeze', label: 'Code Freeze', date: '2026-12-15', basis: 'sourced'
+    })
+  })
+
+  it('falls back to the estimate when the sourced value is not a real date', () => {
+    const release = { milestones: { codeFreeze: '2026-02-30' }, estimatedMilestones: { codeFreeze: codeFreezeEstimate } }
+    expect(resolveMilestone(release, 'codeFreeze').basis).toBe('estimated')
+  })
+
+  it('maps legacy planningFreeze to Release Start only', () => {
+    const release = { milestones: { planningFreeze: '2026-11-29' } }
+    expect(resolveMilestone(release, 'releaseStart')).toMatchObject({ date: '2026-11-29', basis: 'sourced' })
+    expect(resolveMilestone(release, 'planFreeze')).toBe(null)
+    expect(resolveMilestone({ milestones: { releaseStart: '2026-11-30', planningFreeze: '2026-11-29' } }, 'releaseStart').date)
+      .toBe('2026-11-30')
+  })
+
+  it('has no sourced Plan Freeze and no estimated Release Start or Release Date', () => {
+    const release = {
+      milestones: { planFreeze: '2026-11-01' },
+      estimatedMilestones: {
+        planFreeze: { date: '2026-11-28', anchor: 'releaseStart', offsetDays: -1 },
+        releaseStart: { date: '2026-11-29' },
+        ga: { date: '2026-12-26' }
+      }
+    }
+    expect(resolveMilestone(release, 'planFreeze')).toMatchObject({ date: '2026-11-28', basis: 'estimated' })
+    expect(resolveMilestone(release, 'releaseStart')).toBe(null)
+    expect(resolveMilestone(release, 'ga')).toBe(null)
+  })
+
+  it('ignores invalid dates, unknown keys and missing data', () => {
+    for (const date of [null, '', 'soon', '2026-13-01', '2026-1-5', 20261219]) {
+      expect(resolveMilestone({ estimatedMilestones: { codeFreeze: { date } } }, 'codeFreeze')).toBe(null)
+    }
+    expect(resolveMilestone({ milestones: { ga: '2026-12-26T00:00:00Z' } }, 'ga').date).toBe('2026-12-26')
+    expect(resolveMilestone({}, 'ga')).toBe(null)
+    expect(resolveMilestone({ milestones: { ga: '2026-12-26' } }, 'beta')).toBe(null)
+  })
+
+  it.each([
+    [{ anchor: 'releaseStart', offsetDays: -1 }, 'Estimated: Release Start − 1d'],
+    [{ anchor: 'ga', offsetDays: 3 }, 'Estimated: GA + 3d'],
+    [{ anchor: 'ga', offsetDays: 0 }, 'Estimated: GA'],
+    [{ anchor: 'other', offsetDays: -2, basis: 'other-2d' }, 'Estimated: other-2d'],
+    [{}, 'Estimated']
+  ])('describes the rule %o', (rule, text) => {
+    const release = { estimatedMilestones: { featureFreeze: { date: '2026-12-01', ...rule } } }
+    expect(resolveMilestone(release, 'featureFreeze').rule).toBe(text)
+  })
+})
+
+describe('resolveMilestones and chronologicalMilestones', () => {
+  const release = {
+    milestones: { ga: '2026-12-26', releaseStart: '2026-11-29' },
+    estimatedMilestones: {
+      planFreeze: { date: '2026-11-28', anchor: 'releaseStart', offsetDays: -1 },
+      codeFreeze: { date: '2026-12-26', anchor: 'ga', offsetDays: 0 }
+    }
+  }
+
+  it('lists milestones in definition order', () => {
+    expect(resolveMilestones(release).map(m => m.key)).toEqual(['planFreeze', 'releaseStart', 'codeFreeze', 'ga'])
+    expect(resolveMilestones({})).toEqual([])
+  })
+
+  it('orders by date, keeping definition order for same-day milestones', () => {
+    expect(chronologicalMilestones(release).map(m => m.key)).toEqual(['planFreeze', 'releaseStart', 'codeFreeze', 'ga'])
+  })
+})
+
+describe('milestoneProgress', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('measures elapsed time between milestones', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 2, 12))
+    expect(milestoneProgress('2026-12-19', '2026-11-29')).toBe(15)
+    expect(milestoneProgress('2026-12-19', '2026-12-10')).toBe(0)
+    expect(milestoneProgress('2026-12-01', '2026-11-01')).toBe(100)
+    expect(milestoneProgress('2026-12-19', null)).toBe(null)
+    expect(milestoneProgress('2026-12-19', '2026-12-19')).toBe(100)
+    expect(milestoneProgress(null, '2026-11-29')).toBe(null)
+  })
+})
+
+describe('daysFromNow across daylight-saving changes', () => {
+  const originalTz = process.env.TZ
+  beforeAll(() => { process.env.TZ = 'America/New_York' })
+  afterAll(() => {
+    if (originalTz === undefined) delete process.env.TZ
+    else process.env.TZ = originalTz
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const daysOn = (today, date) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(today)
+    return daysFromNow(date)
+  }
+
+  it('counts calendar days over the fall-back transition (25-hour day)', () => {
+    expect(daysOn(new Date(2026, 9, 30, 12), '2026-11-06')).toBe(7)
+    expect(daysOn(new Date(2026, 9, 30, 23, 30), '2026-11-02')).toBe(3)
+  })
+
+  it('counts calendar days over the spring-forward transition (23-hour day)', () => {
+    expect(daysOn(new Date(2026, 2, 10, 12), '2026-03-06')).toBe(-4)
+    expect(daysOn(new Date(2026, 2, 7, 12), '2026-03-14')).toBe(7)
+  })
+
+  it('returns 0 for today at any time of day and null for invalid dates', () => {
+    expect(daysOn(new Date(2026, 10, 1, 0, 30), '2026-11-01')).toBe(0)
+    expect(daysOn(new Date(2026, 10, 1, 23, 59), '2026-11-01')).toBe(0)
+    expect(daysFromNow('not-a-date')).toBeNull()
+    expect(daysFromNow(null)).toBeNull()
   })
 })

@@ -1324,6 +1324,28 @@ Admin-configurable settings for the AI Impact module.
 - `trendThresholdPp` is the percentage-point threshold for classifying trends as "growing" or "declining" (0-50)
 - Defaults are used when no config file exists
 
+## Releases — Registry milestones (`data/projects/{projectId}/releases/registry.json`)
+
+Each release in the registry's `data.releases[]` carries Jira-sourced dates in
+`milestones` (`ga`, `releaseStart`; legacy publications may use `planningFreeze`
+for release start) and, for projects whose profile configures
+`releasePolicy.estimatedMilestones`, a separate `estimatedMilestones` object:
+
+```json
+"estimatedMilestones": {
+  "planFreeze": { "date": "2026-11-28", "basis": "releaseStart-1d", "anchor": "releaseStart", "offsetDays": -1 },
+  "codeFreeze": { "date": "2026-12-19", "basis": "ga-7d", "anchor": "ga", "offsetDays": -7 }
+}
+```
+
+- Keys are `planFreeze`, `featureFreeze` and `codeFreeze`. Unconfigured projects omit the
+  object; configured projects publish it for every release, empty when no estimate applies
+  (archived or released releases, or a missing anchor date).
+- A sourced `milestones.<key>` always takes precedence over an estimate for the same key.
+  `planningFreeze` is release start, never Plan Freeze.
+- Releases → Schedule marks estimated dates with an "Est." label, dashed styling and the
+  rule as a tooltip (for example "Estimated: GA − 7d").
+
 ## Releases — Delivery Config (`data/releases/delivery/config.json`)
 
 Admin-configurable settings for the Releases module delivery domain (formerly Release Analysis).
