@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
+import { Writable } from 'node:stream'
+import { gunzipSync } from 'node:zlib'
 
 // We test the orchestrator's logic without actually requiring tar stream output
 // by testing file collection, module discovery, and error handling
@@ -123,5 +125,33 @@ describe('export orchestrator logic', () => {
     expect(allFakeUids).not.toContain('demovp')
     expect(allFakeUids).not.toContain('achen')
     expect(allFakeUids).not.toContain('bsmith')
+  })
+})
+
+describe('handleExport tarball streaming', () => {
+  it('streams a gzip tarball containing the files added by export hooks', async () => {
+    const { handleExport } = require('../export')
+    const chunks = []
+    const res = new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(chunk)
+        callback()
+      }
+    })
+    res.setHeader = vi.fn()
+    const exportRegistry = {
+      run: async (addFile) => {
+        addFile('probe.json', { exported: true })
+        return []
+      }
+    }
+
+    await handleExport({}, res, makeStorage(), exportRegistry)
+
+    const archive = Buffer.concat(chunks)
+    expect([archive[0], archive[1]]).toEqual([0x1f, 0x8b])
+    const tarText = gunzipSync(archive).toString('latin1')
+    expect(tarText).toContain('data/probe.json')
+    expect(tarText).toContain('"exported": true')
   })
 })
