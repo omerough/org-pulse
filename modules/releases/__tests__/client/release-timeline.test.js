@@ -46,9 +46,10 @@ async function mountTimeline(props) {
 const card = (wrapper, releaseId, date) =>
   wrapper.find(`[data-testid="timeline-card"][data-release-id="${releaseId}"][data-date="${date}"]`)
 const pointer = { setPointerCapture: () => {} }
-const wheel = (wrapper, deltaY) => {
+const move = (wrapper, clientX, buttons = 1) => wrapper.vm.onPointerMove({ clientX, buttons, currentTarget: pointer })
+const wheel = (wrapper, deltaY, deltaX = 0) => {
   const preventDefault = vi.fn()
-  wrapper.vm.onWheel({ clientX: 600, deltaY, preventDefault })
+  wrapper.vm.onWheel({ clientX: 600, deltaX, deltaY, preventDefault })
   return preventDefault
 }
 
@@ -102,10 +103,27 @@ describe('ReleaseTimeline', () => {
     }
     expect(reachable).toEqual(new Set(sameDay.map(r => r.id)))
 
-    await stacks[0].trigger('keydown', { key: 'Enter' })
-    expect(wrapper.find('[data-testid="timeline-stack-list"]').exists()).toBe(true)
-    await wrapper.find('[data-testid="timeline-stack-list"]').trigger('keydown', { key: 'Escape' })
-    expect(wrapper.find('[data-testid="timeline-stack-list"]').exists()).toBe(false)
+  })
+
+  it('closes the stack list with Escape from its trigger or from inside, returning focus to the trigger', async () => {
+    const sameDay = Array.from({ length: 6 }, (_, i) => ({ id: `r${i}`, displayName: `R${i}`, milestones: { ga: '2026-12-10' } }))
+    const wrapper = mount(ReleaseTimeline, { props: { releases: sameDay }, attachTo: document.body })
+    await flushPromises()
+    const list = () => wrapper.find('[data-testid="timeline-stack-list"]')
+    const trigger = wrapper.find('[data-testid="timeline-stack"]')
+
+    await trigger.trigger('keydown', { key: 'Enter' })
+    expect(list().exists()).toBe(true)
+    await trigger.trigger('keydown', { key: 'Escape' })
+    expect(list().exists()).toBe(false)
+
+    await trigger.trigger('keydown', { key: ' ' })
+    const item = list().find('button')
+    item.element.focus()
+    await item.trigger('keydown', { key: 'Escape' })
+    expect(list().exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+    wrapper.unmount()
   })
 
   it('highlights a hovered milestone from the current layout without recomputing it', async () => {
@@ -137,7 +155,31 @@ describe('ReleaseTimeline', () => {
     expect(wrapper.vm.visibleDays).toBe(Math.round((wrapper.vm.fullRange.max - wrapper.vm.fullRange.min) / 86400000))
     expect(wheel(wrapper, 1)).not.toHaveBeenCalled()
     expect(wheel(wrapper, -1)).toHaveBeenCalled()
-    wrapper.vm.onWheel({ clientX: 10, deltaY: -1, preventDefault: () => { throw new Error('outside the plot') } })
+    wrapper.vm.onWheel({ clientX: 10, deltaX: 0, deltaY: -1, preventDefault: () => { throw new Error('outside the plot') } })
+  })
+
+  it('leaves sideways and zero-delta wheel events to the page', async () => {
+    const wrapper = await mountTimeline({ releases: OSAC })
+    const before = wrapper.vm.xRange
+    expect(wheel(wrapper, 0)).not.toHaveBeenCalled()
+    expect(wheel(wrapper, -2, 30)).not.toHaveBeenCalled()
+    expect(wheel(wrapper, 0, -30)).not.toHaveBeenCalled()
+    expect(wrapper.vm.xRange).toEqual(before)
+    expect(wheel(wrapper, -30, 2)).toHaveBeenCalled()
+  })
+
+  it('does not pan after the button was released outside the plot before a drag started', async () => {
+    const wrapper = await mountTimeline({ releases: OSAC })
+    const before = wrapper.vm.xRange
+    wrapper.vm.onPointerDown({ button: 0, clientX: 500, pointerId: 1 })
+    move(wrapper, 502)
+    // The pointerup happened outside the plot and never arrived.
+    move(wrapper, 600, 0)
+    move(wrapper, 700, 0)
+    expect(wrapper.vm.xRange).toEqual(before)
+    expect(wrapper.vm.isZoomed).toBe(false)
+    await card(wrapper, 'osac-0.6', '2026-12-19').trigger('click')
+    expect(wrapper.emitted('select-release')).toEqual([['osac-0.6']])
   })
 
   it('pans by dragging without selecting, and resets the zoom', async () => {
@@ -145,7 +187,7 @@ describe('ReleaseTimeline', () => {
     const target = card(wrapper, 'osac-0.6', '2026-12-19')
     const before = wrapper.vm.xRange
     wrapper.vm.onPointerDown({ button: 0, clientX: 500, pointerId: 1 })
-    wrapper.vm.onPointerMove({ clientX: 560, currentTarget: pointer })
+    move(wrapper, 560)
     wrapper.vm.onPointerUp()
     await target.trigger('click')
     expect(wrapper.emitted('select-release')).toBeUndefined()
@@ -156,7 +198,7 @@ describe('ReleaseTimeline', () => {
     expect(wrapper.vm.xRange).toEqual(before)
     // A press without movement is still a click.
     wrapper.vm.onPointerDown({ button: 0, clientX: 500, pointerId: 1 })
-    wrapper.vm.onPointerMove({ clientX: 502, currentTarget: pointer })
+    move(wrapper, 502)
     wrapper.vm.onPointerUp()
     await card(wrapper, 'osac-0.6', '2026-12-19').trigger('click')
     expect(wrapper.emitted('select-release')).toEqual([['osac-0.6']])

@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { buildTimelineNodes, releaseSides } from '../../client/components/timeline-model.js'
-import { TIMELINE_HEIGHT, layoutTimeline, placeCards } from '../../client/components/timeline-layout.js'
+import {
+  DISTANCE_FONT_PX, TICK_FONT_PX, TICK_WEEK_Y, TIMELINE_HEIGHT, TODAY_LABEL_H, TODAY_LABEL_TOP, layoutTimeline, placeCards
+} from '../../client/components/timeline-layout.js'
 
 const DAY = 86400000
 const TODAY = new Date(2026, 11, 2).getTime()
@@ -59,7 +61,9 @@ function expectReadable(layout) {
     expect(card.top + card.h).toBeLessThanOrEqual(layout.bottom)
     expect(card.stemTo).toBe(card.above ? card.top + card.h : card.top)
   }
+  const labelBandBelow = layout.axisY + Math.max(TODAY_LABEL_TOP + TODAY_LABEL_H, TICK_WEEK_Y + TICK_FONT_PX)
   for (const seg of layout.distances) {
+    if (seg.y > layout.axisY) expect(seg.y - DISTANCE_FONT_PX / 2).toBeGreaterThan(labelBandBelow)
     for (const card of cards) {
       const crossesY = seg.y >= card.top - 6 && seg.y <= card.top + card.h + 6
       expect(crossesY && seg.left < card.left + card.w && card.left < seg.right).toBe(false)
@@ -118,6 +122,22 @@ describe('layoutTimeline', () => {
     expect(layoutFor(crowded, { showDistances: false }).distances).toEqual([])
   })
 
+  it('keeps distance lines below the axis clear of the tick and today labels', () => {
+    const layout = layoutFor([
+      release('a', { releaseStart: '2026-11-28', ga: '2026-12-08' }),
+      release('b', { releaseStart: '2026-11-30', ga: '2026-12-12' })
+    ])
+    expect(layout.todayX).not.toBe(null)
+    expect(layout.distances.some(seg => seg.y > layout.axisY)).toBe(true)
+    expectReadable(layout)
+  })
+
+  it('places the axis from the data only, so panning and zooming do not move it', () => {
+    const near = layoutFor(CADENCE)
+    const later = layoutFor(CADENCE, { range: { min: TODAY + 100 * DAY, max: TODAY + 120 * DAY } })
+    expect(later.axisY).toBe(near.axisY)
+  })
+
   it('names the release on a distance only where another release shares the span', () => {
     const layout = layoutFor([
       release('a', { releaseStart: '2026-12-04', ga: '2026-12-20' }),
@@ -133,6 +153,24 @@ describe('layoutTimeline', () => {
     const layout = layoutFor([release('x', { ga: '2027-06-01' })], { range: feb })
     expect(layout.ticks.map(t => t.week)).toEqual(['Week 1', 'Week 2', 'Week 3', 'Week 4'])
     expect(layout.todayX).toBe(null)
+  })
+
+  it('keeps tick labels apart on wide ranges and shows every later year', () => {
+    const years = { min: new Date(2026, 11, 1).getTime(), max: new Date(2029, 5, 1).getTime() }
+    const layout = layoutFor([release('x', { ga: '2030-01-01' })], { range: years, width: 500 })
+    const halfW = tick => (tick.label.length * 6) / 2
+    for (let i = 1; i < layout.ticks.length; i++) {
+      expect(layout.ticks[i].x - halfW(layout.ticks[i])).toBeGreaterThan(layout.ticks[i - 1].x + halfW(layout.ticks[i - 1]))
+    }
+    const labelled = layout.ticks.filter(t => / \d{4}$/.test(t.label)).map(t => t.label.slice(-4))
+    expect(labelled).toEqual(['2027', '2028', '2029'])
+  })
+
+  it('moves the year to the next drawn tick when January is skipped', () => {
+    const range = { min: new Date(2026, 10, 1).getTime(), max: new Date(2027, 2, 31).getTime() }
+    const layout = layoutFor([release('jan', { ga: '2027-01-01' })], { range })
+    // Dec gives way to today (Dec 2) and Jan to the milestone on Jan 1.
+    expect(layout.ticks.map(t => t.label)).toEqual(['Nov', 'Feb 2027', 'Mar'])
   })
 })
 

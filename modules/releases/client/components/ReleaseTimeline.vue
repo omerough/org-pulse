@@ -2,7 +2,10 @@
 import { computed, ref, watch, nextTick, onUnmounted } from 'vue'
 import { todayMidnight } from '../utils/releaseSchedule.js'
 import { buildTimelineNodes, releaseSides } from './timeline-model.js'
-import { CARD_FONTS, CARD_LINE_H, CARD_PAD, DISTANCE_FONT_PX, TIMELINE_HEIGHT, layoutTimeline } from './timeline-layout.js'
+import {
+  CARD_FONTS, CARD_LINE_H, CARD_PAD, DISTANCE_FONT_PX, TICK_FONT_PX, TICK_LABEL_Y, TICK_WEEK_Y, TIMELINE_HEIGHT,
+  TODAY_LABEL_H, TODAY_LABEL_TOP, layoutTimeline
+} from './timeline-layout.js'
 import {
   DAY_MS, clampRange, computeDefaultRange, computeFocusRange, computeFullRange, computePanRange, computeWheelRange
 } from './timeline-range.js'
@@ -30,7 +33,6 @@ var DOT_HIT_R = 10
 var STEM_HIT_W = 12
 var TODAY_LINE_HALF = 70
 var TODAY_LINE_GAP = 17.5
-var TODAY_LABEL_TOP = 16
 var DRAG_THRESHOLD = 4
 var STACK_POPOVER_W = 240
 
@@ -88,7 +90,7 @@ var todayLabel = computed(function () {
     lines.push({ text: next.msLabel + ' ' + (next.days === 0 ? 'today' : 'in ' + next.days + 'd'), px: 10, dy: 30 })
   }
   var w = Math.max.apply(null, lines.map(function (line) { return measureText(line.text, line.px, line.bold) })) + 12
-  return { lines: lines, w: w, h: next ? 42 : 16 }
+  return { lines: lines, w: w, h: next ? TODAY_LABEL_H : 16 }
 })
 
 // ── Size ──
@@ -179,13 +181,14 @@ function clearTransientState() {
   openStackKey.value = null
 }
 
-// The wheel is captured only when it changes the zoom, so the page keeps scrolling at the limits.
+// Only vertical scrolling zooms, and the wheel is captured only when it changes
+// the zoom, so the page keeps scrolling sideways and at the limits.
 function onWheel(event) {
-  if (!inPlot(event)) return
+  if (Math.abs(event.deltaY) <= Math.abs(event.deltaX || 0) || !inPlot(event)) return
   var l = layout.value
   var range = xRange.value
   var pivot = range.min + ((plotX(event) - l.plotLeft) / (l.plotRight - l.plotLeft)) * (range.max - range.min)
-  var next = computeWheelRange(range, fullRange.value, pivot, event.deltaY <= 0, {
+  var next = computeWheelRange(range, fullRange.value, pivot, event.deltaY < 0, {
     minSpan: MIN_VISIBLE_DAYS * DAY_MS,
     maxSpan: MAX_VISIBLE_DAYS * DAY_MS
   })
@@ -203,6 +206,8 @@ function onPointerDown(event) {
 
 function onPointerMove(event) {
   if (!drag) return
+  // Before capture, a release outside the plot never reaches it; trust the live button state.
+  if (!(event.buttons & 1)) { onPointerUp(); return }
   var dx = event.clientX - drag.clientX
   if (!dragging.value) {
     if (Math.abs(dx) <= DRAG_THRESHOLD) return
@@ -241,6 +246,20 @@ function onClick(event) {
   openStackKey.value = null
   var node = nodeByKey.value[closestAttr(event, 'data-node')]
   if (node) emit('select-release', node.groupId)
+}
+
+// Escape closes the stack list from its trigger or from inside it; focus inside
+// the list returns to the trigger instead of being lost with the list.
+var stackListEl = ref(null)
+function onEscape(event) {
+  var key = openStackKey.value
+  if (!key) return
+  openStackKey.value = null
+  if (!stackListEl.value || !stackListEl.value.contains(event.target)) return
+  var trigger = Array.from(plotEl.value.querySelectorAll('[data-stack]')).find(function (el) {
+    return el.getAttribute('data-stack') === key
+  })
+  if (trigger) trigger.focus()
 }
 
 function selectFromStack(node) {
@@ -343,6 +362,7 @@ function distancePath(seg) {
         @mouseover="onMouseOver"
         @mouseleave="hoveredKey = null"
         @click="onClick"
+        @keydown.esc="onEscape"
       >
         <p class="sr-only">Visual timeline only; the schedule table lists the same milestones.</p>
         <svg
@@ -361,12 +381,12 @@ function distancePath(seg) {
                 stroke-dasharray="2 4" class="stroke-gray-300/80 dark:stroke-gray-600/40"
               />
               <text
-                :x="tick.x" :y="layout.axisY + 10" text-anchor="middle" dominant-baseline="hanging"
-                font-size="11" class="fill-gray-400 dark:fill-gray-500"
+                :x="tick.x" :y="layout.axisY + TICK_LABEL_Y" text-anchor="middle" dominant-baseline="hanging"
+                :font-size="TICK_FONT_PX" class="fill-gray-400 dark:fill-gray-500"
               >{{ tick.label }}</text>
               <text
-                v-if="tick.week" :x="tick.x" :y="layout.axisY + 23" text-anchor="middle" dominant-baseline="hanging"
-                font-size="11" class="fill-gray-400 dark:fill-gray-500"
+                v-if="tick.week" :x="tick.x" :y="layout.axisY + TICK_WEEK_Y" text-anchor="middle" dominant-baseline="hanging"
+                :font-size="TICK_FONT_PX" class="fill-gray-400 dark:fill-gray-500"
               >{{ tick.week }}</text>
             </template>
 
@@ -532,6 +552,7 @@ function distancePath(seg) {
 
         <div
           v-if="openStack"
+          ref="stackListEl"
           class="absolute z-10 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg py-1 cursor-default"
           :style="openStack.style"
           data-testid="timeline-stack-list"
@@ -539,7 +560,6 @@ function distancePath(seg) {
           @wheel.stop
           @click.stop
           @mouseover.stop
-          @keydown.esc="openStackKey = null"
         >
           <button
             v-for="node in openStack.nodes"

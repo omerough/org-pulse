@@ -3,7 +3,7 @@
 // always agree.
 //
 // Vertical bands on each side of the axis, from the axis outwards:
-//   tick labels / today label | distance rows | card lanes
+//   tick labels and today label (below only) | distance rows | card lanes
 // Card lanes are counted from the space left for them, so cards never
 // overlap: a card that fits no lane joins the stack of the nearest card that
 // blocks it, and the renderer exposes stacked milestones from that card.
@@ -17,28 +17,40 @@ export var CARD_H = 3 * CARD_LINE_H + 2 * CARD_PAD
 export var CARD_FONTS = [{ px: 13, bold: true }, { px: 13, bold: false }, { px: 12, bold: false }]
 export var DISTANCE_FONT_PX = 10
 export var STEM_START = 6
+// Label offsets below the axis (top edges).
+export var TICK_FONT_PX = 11
+export var TICK_LABEL_Y = 10
+export var TICK_WEEK_Y = 23
+export var TODAY_LABEL_TOP = 16
+export var TODAY_LABEL_H = 42
 
 var CARD_GAP = 6
 var LANE_STEP = CARD_H + CARD_GAP
-// Axis to the nearest card edge; the distance rows live inside this band.
-var CARD_OFFSET = 68
+var LABEL_BAND_BELOW = Math.max(TODAY_LABEL_TOP + TODAY_LABEL_H, TICK_WEEK_Y + TICK_FONT_PX)
+var DISTANCE_ROWS = 2
+var DISTANCE_STEP = 14
+// Axis to the first distance row: above, it clears the dots; below, also the labels.
+var DISTANCE_OFFSET = { above: 36, below: LABEL_BAND_BELOW + 8 }
+// Axis to the nearest card edge, past the last distance row.
+var CARD_OFFSET = {
+  above: DISTANCE_OFFSET.above + (DISTANCE_ROWS - 1) * DISTANCE_STEP + 18,
+  below: DISTANCE_OFFSET.below + (DISTANCE_ROWS - 1) * DISTANCE_STEP + 18
+}
 // A card slid sideways still meets its stem at least this far inside its edge.
 var STEM_INSET = 10
 // Space kept below the axis for ticks and the today label when no release sits below.
 var LABEL_BAND = 110
-var DISTANCE_ROWS = 2
-var DISTANCE_BASE = 36
-var DISTANCE_STEP = 14
 var DISTANCE_INSET = 6
 var MIN_DISTANCE_PX = 20
+var TICK_GAP = 8
 var TICK_TODAY_CLEARANCE = 60
 var TICK_NODE_CLEARANCE = 40
 var TICK_MONTH_CLEARANCE = 15
 var MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 var DAY_MS = 86400000
 
-function laneCapacity(space) {
-  return Math.max(1, Math.floor((space - CARD_OFFSET - CARD_H) / LANE_STEP) + 1)
+function laneCapacity(space, offset) {
+  return Math.max(1, Math.floor((space - offset - CARD_H) / LANE_STEP) + 1)
 }
 
 /**
@@ -84,11 +96,14 @@ export function placeCards(cards, capacity, width) {
   return placements
 }
 
-function buildTicks(range, xOf, nodeXs, todayX, plotRight) {
+// Ticks are placed left to right and skipped when their labels would touch the
+// previous one. The first tick drawn in each later year carries the year.
+function buildTicks(range, xOf, nodeXs, todayX, plotRight, measure) {
   var ticks = []
   var first = new Date(range.min)
   var showWeeks = (range.max - range.min) / DAY_MS < 30
-  var spansYears = first.getFullYear() !== new Date(range.max).getFullYear()
+  var year = first.getFullYear()
+  var lastRight = -Infinity
   var month = new Date(first.getFullYear(), first.getMonth(), 1)
   function near(x, distance) {
     return nodeXs.some(function (nx) { return Math.abs(x - nx) < distance })
@@ -103,8 +118,13 @@ function buildTicks(range, xOf, nodeXs, todayX, plotRight) {
       // Week ticks give way to nearby milestones; month ticks only to very close ones.
       if (near(x, week > 0 ? TICK_NODE_CLEARANCE : TICK_MONTH_CLEARANCE)) continue
       var label = MONTH_NAMES[month.getMonth()]
-      if (spansYears && month.getMonth() === 0 && week === 0) label += ' ' + month.getFullYear()
-      ticks.push({ key: day.getTime(), x: x, label: label, week: showWeeks ? 'Week ' + (week + 1) : null })
+      if (day.getFullYear() !== year) label += ' ' + day.getFullYear()
+      var weekLabel = showWeeks ? 'Week ' + (week + 1) : null
+      var halfW = Math.max(measure(label, TICK_FONT_PX), weekLabel ? measure(weekLabel, TICK_FONT_PX) : 0) / 2
+      if (x - halfW < lastRight + TICK_GAP) continue
+      lastRight = x + halfW
+      year = day.getFullYear()
+      ticks.push({ key: day.getTime(), x: x, label: label, week: weekLabel })
     }
     month = new Date(month.getFullYear(), month.getMonth() + 1, 1)
   }
@@ -164,7 +184,7 @@ function buildDistances(visible, todayX, axisY, measure) {
 
   var segments = []
   placed.forEach(function (group) {
-    var offset = DISTANCE_BASE + group.row * DISTANCE_STEP
+    var offset = DISTANCE_OFFSET[group.above ? 'above' : 'below'] + group.row * DISTANCE_STEP
     var y = group.above ? axisY - offset : axisY + offset
     // Name the release only where another release's line shares the span.
     var shared = placed.some(function (other) {
@@ -207,9 +227,14 @@ export function layoutTimeline(nodes, options) {
   function xOf(ts) { return plotLeft + ((ts - range.min) / span) * (plotRight - plotLeft) }
   function aboveOf(node) { return options.sides[node.groupId] !== false }
 
+  // Depends on the data only, so the axis stays put while panning and zooming.
+  // With releases on both sides, the space for cards is split evenly.
   var hasBelow = nodes.some(function (node) { return !aboveOf(node) })
-  var axisY = hasBelow ? (top + bottom) / 2 : bottom - LABEL_BAND
-  var capacity = { above: laneCapacity(axisY - top), below: laneCapacity(bottom - axisY) }
+  var axisY = hasBelow ? (top + bottom - CARD_OFFSET.below + CARD_OFFSET.above) / 2 : bottom - LABEL_BAND
+  var capacity = {
+    above: laneCapacity(axisY - top, CARD_OFFSET.above),
+    below: laneCapacity(bottom - axisY, CARD_OFFSET.below)
+  }
   var todayX = options.todayTs >= range.min && options.todayTs <= range.max ? xOf(options.todayTs) : null
 
   var visible = []
@@ -225,7 +250,7 @@ export function layoutTimeline(nodes, options) {
   visible.forEach(function (item, index) {
     var placement = placements[index]
     if (placement.lane === undefined) return
-    var offset = CARD_OFFSET + placement.lane * LANE_STEP
+    var offset = CARD_OFFSET[item.above ? 'above' : 'below'] + placement.lane * LANE_STEP
     var cardTop = item.above ? axisY - offset - CARD_H : axisY + offset
     cardAt[index] = {
       key: item.node.key,
@@ -260,7 +285,7 @@ export function layoutTimeline(nodes, options) {
     todayX: todayX,
     cards: cards,
     dots: dots,
-    ticks: buildTicks(range, xOf, nodeXs, todayX, plotRight),
+    ticks: buildTicks(range, xOf, nodeXs, todayX, plotRight, options.measure),
     distances: options.showDistances ? buildDistances(visible, todayX, axisY, options.measure) : []
   }
 }
