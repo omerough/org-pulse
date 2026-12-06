@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { pickDefaultRelease, parseGaDate } from '../../../client/execute/utils/releaseDefault'
+import { pickDefaultRelease, pickDefaultTrackingRelease, parseGaDate } from '../../../client/execute/utils/releaseDefault'
 import { OSAC_REGISTRY_RELEASES, OSAC_AVAILABLE_VERSIONS } from './uiEpicsFixture'
 
 const release = (id, ga, extra = {}) => ({
@@ -71,6 +71,53 @@ describe('pickDefaultRelease', () => {
     })
     expect(on(local(2026, 10, 26)).version).toBe('0.4')
     expect(on(local(2026, 11, 1)).version).toBe('0.5')
+  })
+})
+
+describe('pickDefaultTrackingRelease', () => {
+  const tracking = (releaseId, fixVersions, extra = {}) => ({ releaseId, fixVersions, ...extra })
+  const pickTracking = (trackingReleases, registryReleases, today) =>
+    pickDefaultTrackingRelease({ trackingReleases, registryReleases, today })
+
+  it('returns the tracking release for the nearest upcoming GA regardless of list order', () => {
+    const registry = [release('a', '2026-11-10'), release('b', '2026-12-20'), release('c', '2027-02-01')]
+    const trackingReleases = [tracking('t-c', ['c']), tracking('t-b', ['b']), tracking('t-a', ['a'])]
+    expect(pickTracking(trackingReleases, registry, local(2026, 12, 6))).toBe('t-b')
+  })
+
+  it('falls back to the latest past GA when every tracked release has shipped', () => {
+    const registry = [release('a', '2026-01-01'), release('b', '2026-03-01')]
+    const trackingReleases = [tracking('t-a', ['a']), tracking('t-b', ['b'])]
+    expect(pickTracking(trackingReleases, registry, local(2026, 12, 6))).toBe('t-b')
+  })
+
+  it('ignores registry releases that have no tracking data', () => {
+    const registry = [release('a', '2026-12-10'), release('b', '2026-12-20')]
+    expect(pickTracking([tracking('t-b', ['b'])], registry, local(2026, 12, 6))).toBe('t-b')
+  })
+
+  it('skips tracking releases whose artifact is unavailable', () => {
+    const registry = [release('a', '2026-12-10'), release('b', '2026-12-20')]
+    const trackingReleases = [tracking('t-a', ['a'], { state: 'unavailable' }), tracking('t-b', ['b'])]
+    expect(pickTracking(trackingReleases, registry, local(2026, 12, 6))).toBe('t-b')
+  })
+
+  it('matches on any of a release\'s Fix Versions', () => {
+    const registry = [release('a', '2026-12-10', { fixVersions: ['A-1', 'a-1'] })]
+    expect(pickTracking([tracking('t-a', ['a-1'])], registry, local(2026, 12, 6))).toBe('t-a')
+  })
+
+  it('returns null when the registry is missing or nothing matches', () => {
+    const trackingReleases = [tracking('t-a', ['a'])]
+    expect(pickTracking(trackingReleases, [], local(2026, 12, 6))).toBeNull()
+    expect(pickTracking(trackingReleases, undefined, local(2026, 12, 6))).toBeNull()
+    expect(pickTracking(trackingReleases, [release('z', '2026-12-10')], local(2026, 12, 6))).toBeNull()
+    expect(pickTracking([], [release('a', '2026-12-10')], local(2026, 12, 6))).toBeNull()
+    expect(pickTracking(undefined, [release('a', '2026-12-10')], local(2026, 12, 6))).toBeNull()
+  })
+
+  it('ignores tracking releases without a fixVersions list', () => {
+    expect(pickTracking([tracking('t-a', undefined)], [release('a', '2026-12-10')], local(2026, 12, 6))).toBeNull()
   })
 })
 

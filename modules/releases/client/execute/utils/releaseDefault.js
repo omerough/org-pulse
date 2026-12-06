@@ -42,3 +42,13 @@ export function pickDefaultRelease({ registryReleases, availableVersions, today 
   const past = candidates.sort((a, b) => b.ga - a.ga || byId(a, b))
   return { version: past[0].version, reason: 'latest-ga' }
 }
+
+/** `releaseId` of the tracking release matching the registry's default pick; null when none matches. */
+export function pickDefaultTrackingRelease({ trackingReleases, registryReleases, today }) {
+  const selectable = (Array.isArray(trackingReleases) ? trackingReleases : [])
+    .filter(release => release?.releaseId && release.state !== 'unavailable')
+  const availableVersions = selectable.flatMap(release => release.fixVersions || [])
+  const { version } = pickDefaultRelease({ registryReleases, availableVersions, today })
+  if (!version) return null
+  return selectable.find(release => (release.fixVersions || []).includes(version))?.releaseId ?? null
+}

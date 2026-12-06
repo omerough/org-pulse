@@ -1147,8 +1147,28 @@ test.describe('Releases Planning Health @releases', () => {
  * TEST1-1004 (moved, also blocker priority).
  */
 test.describe('Releases Feature Tracking @releases', () => {
+  const isoDayFromNow = days => {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    return date.toISOString().slice(0, 10);
+  };
+
+  // The default release is the nearest upcoming GA, so the demo registry's fixed GA dates
+  // are replaced with dates relative to today to keep the default deterministic.
+  async function pinRegistryGa(page, gaByReleaseId) {
+    await page.route(/\/api\/modules\/releases\/registry(\?.*)?$/, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.releases = body.releases.map(release => gaByReleaseId[release.id]
+        ? { ...release, milestones: { ...release.milestones, ga: gaByReleaseId[release.id] } }
+        : release);
+      await route.fulfill({ response, json: body });
+    });
+  }
+
   test.beforeEach(async ({ page }) => {
     setupErrorTracking(page);
+    await pinRegistryGa(page, { 'rhoai-2.14': isoDayFromNow(30), 'rhoai-2.15': isoDayFromNow(120) });
   });
 
   test.afterEach(async ({ page }, testInfo) => {
@@ -1166,7 +1186,7 @@ test.describe('Releases Feature Tracking @releases', () => {
   test('loads the default release and renders flat feature rows with scope-change state', async ({ page }) => {
     await openFeatureTrackingTab(page);
 
-    // RHOAI 2.14 sorts first in the registry, so it's the default selection.
+    // RHOAI 2.14 has the nearest upcoming GA (pinned in beforeEach), so it's the default selection.
     await expect(page.locator('button', { hasText: 'RHOAI 2.14' })).toBeVisible();
 
     const table = page.locator('table');
@@ -1176,6 +1196,16 @@ test.describe('Releases Feature Tracking @releases', () => {
     await expect(table.getByText('Added', { exact: true })).toBeVisible();
     await expect(table.getByText('Dropped', { exact: true })).toBeVisible();
     await expect(table.getByText('Moved', { exact: true })).toBeVisible();
+
+    expect(page.errors).toHaveLength(0);
+  });
+
+  test('defaults to the release with the nearest upcoming GA', async ({ page }) => {
+    await pinRegistryGa(page, { 'rhoai-2.14': isoDayFromNow(120), 'rhoai-2.15': isoDayFromNow(30) });
+    await openFeatureTrackingTab(page);
+
+    await expect(page.locator('table').getByText('TEST1-2001')).toBeVisible();
+    await expect(page.locator('table').getByText('TEST1-1001')).toHaveCount(0);
 
     expect(page.errors).toHaveLength(0);
   });

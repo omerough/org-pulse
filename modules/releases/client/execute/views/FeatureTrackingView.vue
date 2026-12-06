@@ -2,6 +2,8 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useProjectId } from '@shared/client/composables/useProjectId.js'
 import { useFeatureTracking } from '../composables/useFeatureTracking.js'
+import { useReleaseRegistry } from '../composables/useReleaseRegistry.js'
+import { pickDefaultTrackingRelease } from '../utils/releaseDefault.js'
 import {
   useComponentStatusFilter,
   collectComponentOptions,
@@ -78,6 +80,7 @@ const {
   loadReleases,
   loadTrackingData
 } = useFeatureTracking()
+const { releases: registryReleases, loadRegistry } = useReleaseRegistry()
 const {
   selectedComponents,
   selectedStatuses,
@@ -275,19 +278,25 @@ watch(selectedReleaseId, async (id) => {
   if (id) await loadTrackingData(id)
 })
 
-onMounted(async () => {
-  await loadReleases()
-  if (releases.value.length > 0) {
-    selectedReleaseId.value = releases.value[0].releaseId
-  }
-})
+// Defaults to the nearest upcoming GA from the release registry; without a usable registry
+// match it falls back to the first published release.
+async function loadAndSelectDefaultRelease() {
+  await Promise.all([loadReleases(), loadRegistry(projectId.value)])
+  if (releases.value.length === 0 || selectedReleaseId.value) return
+  selectedReleaseId.value = pickDefaultTrackingRelease({
+    trackingReleases: releases.value,
+    registryReleases: registryReleases.value,
+    today: new Date()
+  }) ?? releases.value[0].releaseId
+}
+
+onMounted(loadAndSelectDefaultRelease)
 
 watch(projectId, async () => {
   selectedReleaseId.value = null
   activeFilter.value = null
   clearComponentStatusFilters()
-  await loadReleases()
-  if (releases.value.length > 0) selectedReleaseId.value = releases.value[0].releaseId
+  await loadAndSelectDefaultRelease()
 }, { flush: 'sync' })
 </script>
 
