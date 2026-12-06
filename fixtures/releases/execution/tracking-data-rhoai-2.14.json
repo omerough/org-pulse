@@ -7,6 +7,8 @@
   "baselineSource": "releaseStart+7d",
   "fetchedAt": "2026-08-13T07:56:10Z",
   "featureCount": 4,
+  "initialScopeCount": 3,
+  "completedCount": 0,
   "counts": {
     "committed": 1,
     "added": 1,
@@ -29,7 +31,9 @@
       "scopeChange": null,
       "fixVersionAddedAt": null,
       "fixVersionRemovedAt": null,
-      "movedTo": null
+      "movedTo": null,
+      "addedFrom": null,
+      "completion": "not-completed"
     },
     {
       "key": "TEST1-1002",
@@ -43,7 +47,9 @@
       "scopeChange": "added",
       "fixVersionAddedAt": "2026-05-01T10:00:00.000+0000",
       "fixVersionRemovedAt": null,
-      "movedTo": null
+      "movedTo": null,
+      "addedFrom": { "type": "release", "fixVersion": "RHOAI-2.15", "releaseId": "rhoai-2.15" },
+      "completion": "not-completed"
     },
     {
       "key": "TEST1-1003",
@@ -57,7 +63,9 @@
       "scopeChange": "dropped",
       "fixVersionAddedAt": null,
       "fixVersionRemovedAt": "2026-05-10T09:00:00.000+0000",
-      "movedTo": null
+      "movedTo": null,
+      "addedFrom": null,
+      "completion": null
     },
     {
       "key": "TEST1-1004",
@@ -71,7 +79,9 @@
       "scopeChange": "moved",
       "fixVersionAddedAt": null,
       "fixVersionRemovedAt": "2026-05-12T11:30:00.000+0000",
-      "movedTo": { "releaseId": "rhoai-2.15", "fixVersion": "RHOAI-2.15" }
+      "movedTo": { "releaseId": "rhoai-2.15", "fixVersion": "RHOAI-2.15" },
+      "addedFrom": null,
+      "completion": null
     }
   ]
 }

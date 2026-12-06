@@ -28,9 +28,36 @@ function movedToLabel(feature) {
   return name + ' (' + feature.movedTo.fixVersion + ')'
 }
 
+// "unassigned" only says no other Fix Version was swapped out in the same change, so it
+// gets no inline label: it cannot establish that the feature had no earlier Fix Version.
+function addedFromLabel(feature) {
+  var from = feature.scopeChange === 'added' ? feature.addedFrom : null
+  if (!from) return ''
+  if (from.type === 'new') return 'New'
+  if (from.type !== 'release' || !from.fixVersion) return ''
+  var name = from.releaseId && props.releaseNames[from.releaseId]
+  return name ? name + ' (' + from.fixVersion + ')' : from.fixVersion
+}
+
+function addedFromDetail(feature) {
+  var from = feature.addedFrom
+  if (!from) return ''
+  if (from.type === 'new') return 'Created with this release\'s Fix Version'
+  if (from.type === 'release') {
+    var label = addedFromLabel(feature)
+    return label ? 'Replaced Fix Version ' + label : 'Replaced another Fix Version'
+  }
+  if (from.type === 'unassigned') return 'No other Fix Version was replaced in the same change'
+  return ''
+}
+
 function scopeTooltip(feature) {
-  if (feature.scopeChange === 'added' && feature.fixVersionAddedAt) {
-    return 'Fix Version added ' + formatDate(feature.fixVersionAddedAt)
+  if (feature.scopeChange === 'added') {
+    var parts = []
+    if (feature.fixVersionAddedAt) parts.push('Fix Version added ' + formatDate(feature.fixVersionAddedAt))
+    var detail = addedFromDetail(feature)
+    if (detail) parts.push(detail)
+    return parts.join('. ')
   }
   if (feature.scopeChange === 'dropped' && feature.fixVersionRemovedAt) {
     return 'Fix Version removed ' + formatDate(feature.fixVersionRemovedAt)
@@ -98,6 +125,9 @@ function formatDate(dateStr) {
               :class="scopeBadge(feature).badge"
               :title="scopeTooltip(feature)"
             >{{ scopeBadge(feature).label }}</span>
+            <span v-if="addedFromLabel(feature)" class="block text-[10px] text-gray-400 dark:text-gray-500 mt-0.5 truncate max-w-[9rem]" :title="addedFromDetail(feature)">
+              ← {{ addedFromLabel(feature) }}
+            </span>
             <span v-if="feature.scopeChange === 'moved'" class="block text-[10px] text-gray-400 dark:text-gray-500 mt-0.5 truncate max-w-[9rem]" :title="movedToLabel(feature)">
               → {{ movedToLabel(feature) }}
             </span>

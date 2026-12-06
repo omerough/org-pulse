@@ -7,6 +7,8 @@
   "baselineSource": "releaseStart+7d",
   "fetchedAt": "2026-08-13T07:56:10Z",
   "featureCount": 0,
+  "initialScopeCount": 0,
+  "completedCount": 0,
   "counts": {
     "committed": 0,
     "added": 0,

@@ -71,6 +71,8 @@ function trackingReleases(projectId) {
     baselineDate: osacTrackingData.baselineDate,
     baselineSource: osacTrackingData.baselineSource,
     featureCount: osacTrackingData.featureCount,
+    initialScopeCount: osacTrackingData.initialScopeCount,
+    completedCount: osacTrackingData.completedCount,
     counts: osacTrackingData.counts,
     state: 'supported',
     partial: false

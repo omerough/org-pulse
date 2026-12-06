@@ -154,7 +154,8 @@ function flightctlPublication(options = {}) {
     baselineSource: 'unknown',
     scopePolicyState: 'unconfigured',
     counts: { committed: null, added: null, dropped: null, moved: null, unknown: 1, blockerPriority: 0 },
-    features: [{ ...feature, scopeChange: 'unknown', isBlockerPriority: false }]
+    features: [{ ...feature, scopeChange: 'unknown', isBlockerPriority: false }],
+    ...(options.trackingExtras || {})
   }
   const indexData = {
     projectId: project.projectId,
@@ -324,6 +325,34 @@ describe('project-qualified Execute publication routes', () => {
     router._routes.get['/tracking/data'].at(-1)({ query: { projectId: 'flightctl', releaseId: 'MVP Q1CY25' } }, tracking)
     expect(tracking.body).toMatchObject({ projectId: 'flightctl', releaseId: 'MVP Q1CY25', state: 'supported' })
     expect(tracking.body.features[0]).toMatchObject({ key: 'EDM-100', scopeChange: 'unknown', team: null })
+  })
+
+  it('passes the published initialScopeCount, completedCount and addedFrom through, and reports null when the artifact omits it', () => {
+    const addedFrom = { type: 'release', fixVersion: '0.3', releaseId: 'osac-0.3' }
+    const published = flightctlPublication({
+      trackingExtras: {
+        initialScopeCount: 4,
+        completedCount: 2,
+        features: [{ key: 'EDM-100', scopeChange: 'added', addedFrom, completion: 'completed' }]
+      }
+    })
+    const router = register(published.storage, published.projects)
+    const releases = makeResponse()
+    router._routes.get['/tracking/releases'].at(-1)({ query: { projectId: 'flightctl' } }, releases)
+    expect(releases.body.releases[0].initialScopeCount).toBe(4)
+    expect(releases.body.releases[0].completedCount).toBe(2)
+    const data = makeResponse()
+    router._routes.get['/tracking/data'].at(-1)({ query: { projectId: 'flightctl', releaseId: 'MVP Q1CY25' } }, data)
+    expect(data.body.initialScopeCount).toBe(4)
+    expect(data.body.completedCount).toBe(2)
+    expect(data.body.features[0]).toMatchObject({ addedFrom, completion: 'completed' })
+
+    const legacy = flightctlPublication()
+    const legacyRouter = register(legacy.storage, legacy.projects)
+    const legacyReleases = makeResponse()
+    legacyRouter._routes.get['/tracking/releases'].at(-1)({ query: { projectId: 'flightctl' } }, legacyReleases)
+    expect(legacyReleases.body.releases[0].initialScopeCount).toBeNull()
+    expect(legacyReleases.body.releases[0].completedCount).toBeNull()
   })
 
   it('returns 404 for unknown projects and never uses root OSAC artifacts as a fallback', () => {

@@ -482,6 +482,8 @@
         "scopePolicyState": "unconfigured",
         "historyCoverage": "not-required",
         "featureCount": 2,
+        "initialScopeCount": null,
+        "completedCount": null,
         "counts": {
           "committed": null,
           "added": null,

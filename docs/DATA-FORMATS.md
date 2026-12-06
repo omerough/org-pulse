@@ -464,7 +464,7 @@ The data repository publishes the consumer snapshot below
 | --- | --- |
 | `index.json` | Feature summaries, version options, hierarchy/coverage summaries, source references, and tracking release index |
 | `features/{KEY}.json` | Feature detail, explicit Epic/child relationships, Jira fields, traceability, and provenance |
-| `tracking-data-{URI-encoded-releaseId}.json` | Scope tracking and its baseline, history coverage, feature rows, and counts |
+| `tracking-data-{URI-encoded-releaseId}.json` | Scope tracking: baseline, `initialScopeCount`, `completedCount`, per-feature `scopeChange`/`completion`/`addedFrom`, history coverage, and counts (see "Releases — Feature Tracking" below) |
 
 Each artifact is a project-qualified publication envelope. The `projects/index.json`
 entry, the sanitized project profile, and all Execute artifacts must agree on
@@ -2127,6 +2127,8 @@ Produced entirely by `org-pulse-data`'s `fetch-releases-feature-tracking.py`, on
   "baselineSource": "releaseStart+7d",
   "fetchedAt": "2026-08-13T07:56:10Z",
   "featureCount": 3,
+  "initialScopeCount": 3,
+  "completedCount": 0,
   "counts": {
     "committed": 0,
     "added": 0,
@@ -2150,7 +2152,9 @@ Produced entirely by `org-pulse-data`'s `fetch-releases-feature-tracking.py`, on
       "scopeChange": "moved",
       "fixVersionAddedAt": null,
       "fixVersionRemovedAt": "2026-07-23T12:42:14.449+0000",
-      "movedTo": { "releaseId": "osac-0.3", "fixVersion": "0.3" }
+      "movedTo": { "releaseId": "osac-0.3", "fixVersion": "0.3" },
+      "addedFrom": null,
+      "completion": null
     }
   ]
 }
@@ -2158,8 +2162,11 @@ Produced entirely by `org-pulse-data`'s `fetch-releases-feature-tracking.py`, on
 
 **Notes:**
 - `baselineDate`/`baselineSource` are never fabricated: `baselineSource` is `"override"`, `"unknown"`, or `"releaseStart+{N}d"`. `baselineDate` is `null` only when `baselineSource == "unknown"` — no resolvable baseline exists for the release (no override, no registry `releaseStart`).
-- `scopeChange` is one of `null` (committed at baseline), `"added"`, `"dropped"`, `"moved"`, `"unknown"` (baseline is unknown, so scope can't be classified — never conflated with committed).
+- `scopeChange` is one of `null` (retained: in the release at the baseline and still in it), `"added"`, `"dropped"`, `"moved"`, `"unknown"` (baseline is unknown, so scope can't be classified — never conflated with retained).
+- `initialScopeCount` is the number of features in the release at the baseline (`committed + dropped + moved`), published by the collector. `featureCount` is a different number: every tracked row, including `"added"`. `null` (never `0`) when the initial scope can't be established — no resolvable baseline, an `"unknown"` feature, or `wasQueryFailed`. `0` is a verified empty baseline. Older artifacts omit the field; the UI treats absent and `null` the same (Unknown) and does not derive it from `counts`.
+- `completion` is `"completed"`, `"not-completed"` or `"unknown"` for a feature currently in the release, and `null` for `"dropped"` and `"moved"` features. `completedCount` is the number of `"completed"` features, published by the collector against the project's configured completion criteria; the app applies no status or resolution logic of its own. It is independent of the baseline. `null` when it can't be stated exactly (criteria not configured, or a current feature is `"unknown"`); `0` is a verified zero. Older artifacts omit both fields; the UI treats absent and `null` the same (Unknown). `initialScopeCount` and `completedCount` are also carried in the Execute index `trackingReleases` summaries.
 - `movedTo` is only present (non-null) when `scopeChange == "moved"`.
+- `addedFrom` is non-null only when `scopeChange == "added"`: `{ "type": "release", "fixVersion", "releaseId" }` (a Fix Version outside this release was swapped out in the same change; `releaseId` is `null` when it isn't in the registry), `{ "type": "new" }` (created with this release's Fix Version), or `{ "type": "unassigned" }` (no other Fix Version was swapped out in the same change — says nothing about earlier history). Older artifacts omit it. The UI shows `release`/`new` in the Scope column and never infers "no previous Fix Version" from `unassigned` or an absent value.
 - `team` is the Feature's Jira Team (`customfield_10001`, normalized to its name), `null` when unset.
 - `isBlockerPriority` reports Jira `priority == "Blocker"` on the Feature itself — it is **not** a "currently blocked" signal (this repo doesn't collect issue-link blocking state for Features).
 - `counts.blockerPriority` excludes features with `scopeChange` of `"dropped"` or `"moved"` — neither remains in the release's current scope.

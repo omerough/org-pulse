@@ -95,6 +95,8 @@ module.exports = function registerFeatureTrackingRoutes(router, context) {
       scopePolicyState: 'legacy',
       historyCoverage: 'unknown',
       featureCount: null,
+      initialScopeCount: null,
+      completedCount: null,
       counts: null
     }))
   }
@@ -133,6 +135,8 @@ module.exports = function registerFeatureTrackingRoutes(router, context) {
         releases.push({
           ...summary,
           featureCount: null,
+          initialScopeCount: null,
+          completedCount: null,
           counts: { committed: null, added: null, dropped: null, moved: null, unknown: null, blockerPriority: null },
           state: 'unavailable',
           reason: result.reason || 'tracking-artifact-unavailable'
@@ -150,6 +154,8 @@ module.exports = function registerFeatureTrackingRoutes(router, context) {
         historyCoverage: data.historyCoverage || summary.historyCoverage || 'unknown',
         fetchedAt: data.fetchedAt || summary.fetchedAt || null,
         featureCount: data.featureCount ?? summary.featureCount ?? null,
+        initialScopeCount: data.initialScopeCount ?? summary.initialScopeCount ?? null,
+        completedCount: data.completedCount ?? summary.completedCount ?? null,
         counts: data.counts ?? summary.counts ?? null,
         wasQueryFailed: data.wasQueryFailed === true,
         state: result.envelope.state || 'supported',

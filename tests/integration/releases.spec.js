@@ -1197,15 +1197,49 @@ test.describe('Releases Feature Tracking @releases', () => {
   test('a filter chip narrows the table to that scope change', async ({ page }) => {
     await openFeatureTrackingTab(page);
 
-    await page.getByText('Added', { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Show Added features' }).click();
     await page.waitForTimeout(500);
 
     await expect(page.locator('table tbody tr')).toHaveCount(1);
     await expect(page.locator('table').getByText('TEST1-1002')).toBeVisible();
 
-    await page.locator('button', { hasText: 'Clear filter' }).click();
+    await page.locator('button', { hasText: 'Show all tracked features' }).click();
     await page.waitForTimeout(500);
     await expect(page.locator('table tbody tr')).toHaveCount(4);
+
+    expect(page.errors).toHaveLength(0);
+  });
+
+  test('the Initial Scope card selects the baseline population including dropped and moved features', async ({ page }) => {
+    await openFeatureTrackingTab(page);
+
+    // Keyboard activation: the card exposes a real button with a pressed state.
+    const initialScope = page.getByRole('button', { name: 'Show Initial Scope features' });
+    await initialScope.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+
+    // Retained, dropped and moved; the added feature (TEST1-1002) was not in the baseline.
+    await expect(page.locator('table tbody tr')).toHaveCount(3);
+    await expect(page.locator('table').getByText('TEST1-1002')).toHaveCount(0);
+
+    await page.locator('button', { hasText: 'Show all tracked features' }).click();
+    await page.waitForTimeout(500);
+    await expect(page.locator('table tbody tr')).toHaveCount(4);
+
+    expect(page.errors).toHaveLength(0);
+  });
+
+  test('shows the Added From source in the Scope column and metric info triggers', async ({ page }) => {
+    await openFeatureTrackingTab(page);
+
+    await expect(page.locator('table').getByText('← RHOAI 2.15 (RHOAI-2.15)')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'About Release outcome' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'About Initial Scope' })).toBeVisible();
+    // Fixture has no completed feature, so the Completed card shows 0 and is not selectable.
+    await expect(page.getByRole('button', { name: 'About Completed' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Show Completed features' })).toHaveCount(0);
+    await expect(page.getByText('Baseline:')).toBeVisible();
 
     expect(page.errors).toHaveLength(0);
   });
@@ -1213,7 +1247,7 @@ test.describe('Releases Feature Tracking @releases', () => {
   test('the Blocker Priority filter excludes a moved feature even though it is blocker priority', async ({ page }) => {
     await openFeatureTrackingTab(page);
 
-    await page.getByText('Blocker Priority', { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Show Blocker Priority features' }).click();
     await page.waitForTimeout(500);
 
     // Only TEST1-1002 (added) qualifies; TEST1-1004 (moved) is blocker

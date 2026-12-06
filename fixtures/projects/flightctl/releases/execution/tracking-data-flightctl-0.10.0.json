@@ -42,6 +42,8 @@
     "historyCoverage": "not-required",
     "fetchedAt": "2026-10-05T00:00:00Z",
     "featureCount": 2,
+    "initialScopeCount": null,
+    "completedCount": null,
     "counts": {
       "committed": null,
       "added": null,
@@ -70,7 +72,9 @@
         "scopeChange": "unknown",
         "fixVersionAddedAt": null,
         "fixVersionRemovedAt": null,
-        "movedTo": null
+        "movedTo": null,
+        "addedFrom": null,
+        "completion": "unknown"
       },
       {
         "key": "EDM-1002",
@@ -90,7 +94,9 @@
         "scopeChange": "unknown",
         "fixVersionAddedAt": null,
         "fixVersionRemovedAt": null,
-        "movedTo": null
+        "movedTo": null,
+        "addedFrom": null,
+        "completion": "unknown"
       }
     ],
     "sourceRefs": {

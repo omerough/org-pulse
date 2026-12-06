@@ -3,6 +3,8 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 
 const props = defineProps({
   text: { type: String, required: true },
+  // Accessible name for the trigger; defaults to a generic label.
+  label: { type: String, default: 'More info' },
   // Opt-in: unrelated consumers (e.g. AIReviewSection) keep click/touch/keyboard-only.
   hoverable: { type: Boolean, default: false }
 })
@@ -10,6 +12,8 @@ const props = defineProps({
 const TOOLTIP_W = 256 // w-64
 const GAP = 8
 const HOVER_CLOSE_DELAY = 150
+
+const tooltipId = 'info-bubble-' + Math.random().toString(36).slice(2, 10)
 
 const open = ref(false)
 const el = ref(null)
@@ -94,7 +98,8 @@ onBeforeUnmount(() => {
       @click="toggle"
       @keydown.escape.stop="open = false"
       class="ml-1 inline-flex items-center justify-center w-4 h-4 rounded-full text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
-      aria-label="More info"
+      :aria-label="label"
+      :aria-describedby="open ? tooltipId : undefined"
     >
       <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
         <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
@@ -104,6 +109,8 @@ onBeforeUnmount(() => {
       <Transition name="fade">
         <div
           v-if="open"
+          :id="tooltipId"
+          role="tooltip"
           :style="tooltipStyle"
           class="px-3 py-2 text-xs text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg"
           @mouseenter="handleMouseEnter"
