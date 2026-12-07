@@ -280,8 +280,11 @@ watch(selectedReleaseId, async (id) => {
 
 // Defaults to the nearest upcoming GA from the release registry; without a usable registry
 // match it falls back to the first published release.
+let defaultReleaseRequest = 0
 async function loadAndSelectDefaultRelease() {
+  const request = ++defaultReleaseRequest
   await Promise.all([loadReleases(), loadRegistry(projectId.value)])
+  if (request !== defaultReleaseRequest) return
   if (releases.value.length === 0 || selectedReleaseId.value) return
   selectedReleaseId.value = pickDefaultTrackingRelease({
     trackingReleases: releases.value,

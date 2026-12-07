@@ -116,6 +116,37 @@ describe('FeatureTrackingView default release', () => {
     expect(trackingDataIds()).toEqual(['later'])
   })
 
+  it('ignores a stale project\'s loader that finishes before the new project\'s registry resolves', async () => {
+    const otherPublished = [tracking('o-1', 'O1'), tracking('o-2', 'O2')]
+    const otherRegistry = [registryRelease('o-1', 'O1', '2027-02-01'), registryRelease('o-2', 'O2', '2026-12-12')]
+    const pendingRegistry = {}
+    mockApiRequest.mockImplementation(url => {
+      const projectKey = url.indexOf('projectId=other') !== -1 ? 'other' : 'first'
+      if (url.indexOf('/tracking/releases') !== -1) {
+        return Promise.resolve({ releases: projectKey === 'other' ? otherPublished : PUBLISHED })
+      }
+      if (url.indexOf('/modules/releases/registry') !== -1) {
+        return new Promise(resolve => {
+          pendingRegistry[projectKey] = () => resolve({ releases: projectKey === 'other' ? otherRegistry : REGISTRY })
+        })
+      }
+      return Promise.resolve(dataFor(new URL(url, 'http://x').searchParams.get('releaseId')))
+    })
+    setDefaultProjectId('first')
+    mountView()
+    await flushPromises()
+
+    setDefaultProjectId('other')
+    await flushPromises()
+    pendingRegistry.first()
+    await flushPromises()
+    expect(trackingDataIds()).toEqual([])
+
+    pendingRegistry.other()
+    await flushPromises()
+    expect(trackingDataIds()).toEqual(['o-2'])
+  })
+
   it('re-picks per project using that project\'s registry and releases', async () => {
     const otherPublished = [tracking('o-1', 'O1'), tracking('o-2', 'O2')]
     const otherRegistry = [registryRelease('o-1', 'O1', '2027-02-01'), registryRelease('o-2', 'O2', '2026-12-12')]
